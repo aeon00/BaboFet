@@ -56,11 +56,12 @@ Outputs
 
 Band values for one region
     spangy_dom_band_*.gii holds only the winning band (a label). The values come from
-    spangy_frecomposed_*.gii: per vertex, the curvature rebuilt band by band. The
-    curvature carried by band b alone is f_b = Σ_{k in b} c_k φ_k (column b of
-    diff(frecomposed), first column kept — the indexing of the dominant-band rule in
-    resample_spangy_bands.py). The eigenvectors are orthonormal for the area-weighted
-    product, so SPANGY's band power splits exactly over the surface:
+    spangy_frecomposed_*.gii. In slam (spangy.local_dominance_map) each column of
+    frecomposed is ONE band on its own: column b-1 = f_b = Σ_{k in band b} c_k φ_k,
+    built from that band's eigenvectors only (not cumulative). It is used as is,
+    consistent with slam's own band powers (spangy.spectrum: Σ_{k in band b} c_k²).
+    The eigenvectors are orthonormal for the area-weighted (mass-matrix) product,
+    so SPANGY's band power splits exactly over the surface:
         band power B_b  =  Σ_k∈b c_k²  =  ∫_hemisphere f_b² dA
     and the part of it inside a region is ∫_region f_b² dA. Per region and band:
         band_power_B<b>                ∫_region f_b² dA (same units as SPANGY's band power)
@@ -69,7 +70,10 @@ Band values for one region
         band_power_density_B<b>        per mm² of the region (compare regions of any size)
         band_mean_B<b>                 signed mean of f_b (negative: sulcal at that scale)
     check_power_vs_spangy_B<b> compares ∫_hemisphere f_b² dA with the band power in
-    SPANGY's JSON: about 1 confirms the band indexing and normalisation.
+    SPANGY's results row (CSV, or JSON from older runs): about 1 confirms the band
+    indexing and normalisation. The last band can sit very slightly above 1: slam's
+    spectrum() leaves the last eigenvector out of the last band's power, while
+    frecomposed includes it.
 """
 import argparse
 import glob
@@ -229,20 +233,30 @@ def band_energy(comp, M):
 
 def band_components(frec):
     """
-    frecomposed (cumulative synthesis, one column per band from B1) -> the curvature
-    carried by each band alone, f_b = Σ_{k in band b} c_k φ_k (same indexing as the
-    dominant-band rule in resample_spangy_bands.py).
+    frecomposed -> the curvature carried by each band alone, f_b = Σ_{k in band b} c_k φ_k.
+    slam builds every column from that band's eigenvectors only (non-cumulative), so the
+    columns ARE the band components and are returned unchanged. (An earlier version
+    differenced neighbouring columns, which mixed adjacent bands: B2 and above were wrong.)
     """
-    return np.concatenate([frec[:, :1], np.diff(frec, axis=1)], axis=1)
+    return np.asarray(frec, dtype=np.float64)
 
 
-def spangy_band_powers(json_path, n_bands):
-    """Whole-hemisphere band powers B1..Bn saved by spangy_babofet_pymesh.py, or None."""
+def spangy_band_powers(row_path, n_bands):
+    """
+    Whole-hemisphere band powers B1..Bn saved by spangy_babofet_pymesh.py, or None.
+    Reads the per-file CSV row (current version) or the JSON row (older runs).
+    """
     import json
-    if not os.path.isfile(json_path):
+    stem = os.path.splitext(row_path)[0]
+    d = None
+    if os.path.isfile(stem + ".csv"):
+        import pandas as pd
+        d = pd.read_csv(stem + ".csv").iloc[0].to_dict()
+    elif os.path.isfile(stem + ".json"):
+        with open(stem + ".json") as fh:
+            d = json.load(fh)
+    if d is None:
         return None
-    with open(json_path) as fh:
-        d = json.load(fh)
     vals = [d.get(f"band_power_B{b}") for b in range(1, n_bands + 1)]
     return None if any(v is None for v in vals) else np.array(vals, float)
 
@@ -372,11 +386,11 @@ def main():
                 check = {}
                 if data["frec"] is not None:
                     # whole-hemisphere power of each band, from the same per-vertex values;
-                    # by Parseval it must equal SPANGY's band power (checked against the JSON)
+                    # by Parseval it must equal SPANGY's band power (checked against its results)
                     comp_all = band_components(data["frec"])
                     data["energy"] = band_energy(comp_all, mass_matrix(xyz_n, tri_n))
                     data["hemi_power"] = data["energy"].sum(axis=0)
-                    saved = spangy_band_powers(f"{sp}/results/per_file/{label}.json", n_bands)
+                    saved = spangy_band_powers(f"{sp}/results/per_file/{label}.csv", n_bands)
                     if saved is not None:
                         ratio = data["hemi_power"] / np.where(saved > 0, saved, np.nan)
                         check = {f"check_power_vs_spangy_B{b + 1}": float(ratio[b])
