@@ -596,6 +596,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `chain_to_reference.sh` | login | Step 4 |
 | `resample_to_ref.py` | login | Step 5B: surfaces onto the reference mesh + QC |
 | `spangy_determinance.py` | imported | determinant band from the per-band synthesis (also `local_determinance_map`, same signature as slam's dominance function) |
+| `collect_roi_viewer.py` | login / local | one animal: original meshes, SPANGY band maps and the regions carried by `propagate_roi.py`, named for the viewer hub |
 | `resample_spangy_bands.py` | login | Step 5A: per-band SPANGY values onto the reference mesh, dominant band recomputed there |
 | `spangy_babofet_pymesh.py` | SLURM | Step 5: SPANGY (`--onref`, `--reg-texture`, `--list`, `--merge`, `--force`) |
 | `run_spangy_pymesh.sh` | SLURM | Step 5 job array (pass options via `SPANGY_ARGS`) |
