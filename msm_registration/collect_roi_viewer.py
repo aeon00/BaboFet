@@ -19,7 +19,7 @@ Output:
         <sub>_<ses>_hemi-<H>.white.surf.gii        original mesh (as registered)
         <sub>_<ses>_hemi-<H>.inflated.surf.gii     with --inflated
     <BASE>/roi_viewer/<sub>/<ROI>/
-        <sub>_<ses>_hemi-<H>.dom_band.gii          SPANGY dominant band (original mesh)
+        <sub>_<ses>_hemi-<H>.dom_band.gii          slam's own dominant band (original mesh)
         <sub>_<ses>_hemi-<H>.det_band.gii          determinant band, when available
         roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii    the region carried onto that mesh
 

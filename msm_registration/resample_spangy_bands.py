@@ -118,6 +118,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--texture", default="sulc", help="registrations used: sulc | dpfstar")
     p.add_argument("--sub", default="sub-*")
+    p.add_argument("--det-min-band", type=int, default=4,
+                   help="determinant band: lowest band labelled (paper: 4; lower -> 0)")
     p.add_argument("--roundtrip", action="store_true",
                    help="also move the result back to the original mesh and measure what "
                         "interpolation lost, for this method and for label resampling")
@@ -179,7 +181,7 @@ def main():
                               f"(slam version with a different rule?)")
 
                 # 2b. same check for the determinant band (cumulative synthesis)
-                det_orig = determinant_band(frec)
+                det_orig = determinant_band(frec, min_band=args.det_min_band)
                 if os.path.isfile(f_det):
                     row["check_det_rule_matches_saved_map"] = agreement(
                         det_orig, load_metric(f_det)[:, 0], a_orig)
@@ -195,7 +197,7 @@ def main():
 
                 # 4. recompute the dominant band on the reference mesh
                 band_ref, margin_ref = dominant_band(frec_ref, curv_ref)
-                det_ref, det_margin_ref = determinant_band(frec_ref, return_margin=True)
+                det_ref, det_margin_ref = determinant_band(frec_ref, min_band=args.det_min_band, return_margin=True)
 
                 # 5. save
                 stem = f"{odir}/{label}_on_{ref}"
@@ -254,7 +256,7 @@ def main():
                     row["roundtrip_label_method"] = agreement(load_metric(lab_back)[:, 0],
                                                               band_orig, a_orig)
                     row["det_roundtrip_bands_method"] = agreement(
-                        determinant_band(mb[:, :-1]), det_orig, a_orig)
+                        determinant_band(mb[:, :-1], min_band=args.det_min_band), det_orig, a_orig)
                     det_back = f"{tmp}/det_back.func.gii"
                     wb("-metric-resample", det_moved, ref_sphere, sph, "BARYCENTRIC",
                        det_back, "-largest")

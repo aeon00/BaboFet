@@ -386,7 +386,7 @@ def main():
                 check = {}
                 if data["frec"] is not None:
                     # whole-hemisphere power of each band, from the same per-vertex values;
-                    # by Parseval it must equal SPANGY's band power (checked against its results)
+                    # by Parseval it must equal SPANGY's band power (checked against the JSON)
                     comp_all = band_components(data["frec"])
                     data["energy"] = band_energy(comp_all, mass_matrix(xyz_n, tri_n))
                     data["hemi_power"] = data["energy"].sum(axis=0)

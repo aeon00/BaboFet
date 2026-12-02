@@ -416,9 +416,12 @@ band. Meshes processed before this was added are redone automatically on the nex
 
 It also saves `spangy_det_band_<label>.gii`, the locally **determinant** band (Germanaud et al.
 2012, Appendix C), computed by `spangy_determinance.py` from the same per-band values added up band
-by band: each vertex gets the highest band at which it switched between sulcal and gyral, signed
-by its final side (negative = sulcal). A vertex that is sulcal from band 1 onwards gets -1; the
-paper's literal rule leaves it unlabelled (`paper_strict=True`).
+by band: each vertex gets the highest band, from band 4 up (as in the paper), at which it switched
+between sulcal and gyral, signed by that switch (negative = sulcal). A vertex that no band from 4
+up switched keeps 0: its side was set by a coarser band. (Labelling every band down to 1 turns
+deep or wide folds into large band-1 patches.) `--min-band` changes the lowest band labelled.
+To rewrite existing maps without rerunning SPANGY: `$PYTHON recompute_det_band.py [--min-band 3]`,
+which also updates the `det_area_pct_*` columns.
 
 `resample_spangy_bands.py` moves those per-band values and the curvature to the reference mesh
 with area-weighted interpolation, then recomputes the dominant band there with slam's rule,
@@ -595,6 +598,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `plot_msm_reg_metrics.py` | login / local | Step 3: figures + `report.html` from the metrics CSV |
 | `chain_to_reference.sh` | login | Step 4 |
 | `resample_to_ref.py` | login | Step 5B: surfaces onto the reference mesh + QC |
+| `recompute_det_band.py` | login | rewrite determinant-band maps and CSV columns from the saved per-band values |
 | `spangy_determinance.py` | imported | determinant band from the per-band synthesis (also `local_determinance_map`, same signature as slam's dominance function) |
 | `collect_roi_viewer.py` | login / local | one animal: original meshes, SPANGY band maps and the regions carried by `propagate_roi.py`, named for the viewer hub |
 | `resample_spangy_bands.py` | login | Step 5A: per-band SPANGY values onto the reference mesh, dominant band recomputed there |
