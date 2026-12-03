@@ -573,6 +573,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `spangy_on_ref/<texture>/` | 5 (compare) / 6 (`--save-gii`) | resampled textures (and surfaces) as GIFTI |
 | `spangy_route_comparison/<texture>/` | 5 (compare) | route comparison tables |
 | `route_viewer/<ROUTE>/` | 5 (viewer) | inflated surfaces + textures per route, for the viewer hub |
+| `roi_viewer/<sub>/onref_<tex>/` | 5 (viewer) | `collect_roi_viewer.py --onref`: `meshes/` + one folder per region (`dom_band`, `det_band`, `roi_used_*`), all on the reference mesh |
 | `logs/` | 5 | SPANGY job logs (`spangy_pymesh_<job>_<task>.out/.err`) |
 
 ---
@@ -600,7 +601,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `resample_to_ref.py` | login | Step 5B: surfaces onto the reference mesh + QC |
 | `recompute_det_band.py` | login | rewrite determinant-band maps and CSV columns from the saved per-band values |
 | `spangy_determinance.py` | imported | determinant band from the per-band synthesis (also `local_determinance_map`, same signature as slam's dominance function) |
-| `collect_roi_viewer.py` | login / local | one animal: original meshes, SPANGY band maps and the regions carried by `propagate_roi.py`, named for the viewer hub |
+| `collect_roi_viewer.py` | login / local | one animal: original meshes, SPANGY band maps and the regions carried by `propagate_roi.py`, named for the viewer hub; `--onref`: every session on the reference mesh with the bands from `resample_spangy_bands.py` and the painted region as is |
 | `resample_spangy_bands.py` | login | Step 5A: per-band SPANGY values onto the reference mesh, dominant band recomputed there |
 | `spangy_babofet_pymesh.py` | SLURM | Step 5: SPANGY (`--onref`, `--reg-texture`, `--list`, `--merge`, `--force`) |
 | `run_spangy_pymesh.sh` | SLURM | Step 5 job array (pass options via `SPANGY_ARGS`) |
