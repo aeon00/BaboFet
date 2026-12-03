@@ -16,7 +16,9 @@ Usage (cluster or local, python with nibabel):
     python collect_roi_viewer.py --sub sub-Bibi --onref --texture dpfstar --inflated
         # REFERENCE-MESH version: every session's surface on the reference mesh, the bands
         # from resample_spangy_bands.py, and your painted region itself (it was drawn on
-        # the reference mesh, so it fits every session unchanged; no propagate_roi.py needed)
+        # the reference mesh, so it fits every session unchanged; no propagate_roi.py needed).
+        # Meshes split into white/ and inflated/, each by hemisphere; dominant and
+        # determinant bands in separate folders, each with the region files.
 
 Output:
     <BASE>/roi_viewer/<sub>/meshes/
@@ -30,13 +32,19 @@ Output:
 In the hub: mesh directory = roi_viewer/<sub>/meshes, texture directory =
 roi_viewer/<sub>/<ROI>, texture filter "dom_band", texture and ROI on "Auto".
 
-With --onref, the same layout under roi_viewer/<sub>/onref_<texture>/:
-    meshes/   <sub>_<ses>_hemi-<H>.white.surf.gii     session's own shape, reference mesh
-              <sub>_<ses>_hemi-<H>.inflated.surf.gii  reference session's inflated surface
-                                                      (same for every session; --inflated)
-    <ROI>/    <sub>_<ses>_hemi-<H>.dom_band.gii       dom_band_from_bands (resample_spangy_bands.py)
-              <sub>_<ses>_hemi-<H>.det_band.gii       det_band_from_bands, when available
-              roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii  your painting, copied for every session
+With --onref, under roi_viewer/<sub>/onref_<texture>/:
+    white/hemi-L/, white/hemi-R/
+        <sub>_<ses>_hemi-<H>.white.surf.gii       session's own shape, resampled to the reference mesh
+    inflated/hemi-L/, inflated/hemi-R/            (--inflated)
+        <sub>_<ses>_hemi-<H>.inflated.surf.gii    reference session's inflated surface, one per session
+    <ROI>/dom_band/
+        <sub>_<ses>_hemi-<H>.dom_band.gii         dom_band_from_bands (resample_spangy_bands.py)
+        roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii   your painting, copied for every session
+    <ROI>/det_band/
+        <sub>_<ses>_hemi-<H>.det_band.gii         det_band_from_bands
+        roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii   same painting
+In the hub: mesh directory = white/hemi-L (or inflated/hemi-L, or hemi-R), texture directory
+= <ROI>/dom_band or <ROI>/det_band, texture and ROI on "Auto".
 """
 import argparse
 import glob
@@ -143,61 +151,70 @@ def collect_onref(args):
     rois = args.rois or sorted(os.path.basename(d) for d in glob.glob(f"{BASE}/{sub}/rois/*")
                                if os.path.isdir(d))
     out = f"{BASE}/roi_viewer/{sub}/onref_{tex}"
-    mesh_dir = f"{out}/meshes"
-    os.makedirs(mesh_dir, exist_ok=True)
 
-    # ---- meshes: each session's surface on the reference mesh, per hemisphere ---------
+    # ---- meshes: white/hemi-<H>/ and inflated/hemi-<H>/ -------------------------------
     sessions = {}                                   # label -> (hemi, ref, n_vertices)
+    n_infl = 0
     for hdir in sorted(glob.glob(f"{BASE}/surfaces_on_ref/{tex}/{sub}/hemi-*")):
         hemi = hdir[-1]
+        wdir, idir = f"{out}/white/hemi-{hemi}", f"{out}/inflated/hemi-{hemi}"
         for surf in sorted(glob.glob(f"{hdir}/{sub}_ses-*_hemi-{hemi}_on_ses-*.anat.surf.gii")):
             name = os.path.basename(surf)
             label = name.split("_on_")[0]
             ref = re.search(r"_on_(ses-\d+)", name).group(1)
-            sessions[label] = (hemi, ref, n_vertices(surf))
-            put(surf, f"{mesh_dir}/{label}.white.surf.gii", args.link)
-            infl = f"{BASE}/msm_inputs/{sub}/{ref}/{sub}_{ref}_hemi-{hemi}.inflated.surf.gii"
-            if args.inflated and os.path.isfile(infl) and n_vertices(infl) == sessions[label][2]:
-                put(infl, f"{mesh_dir}/{label}.inflated.surf.gii", args.link)
-    print(f"{sub} ({tex}, reference mesh): {len(sessions)} session surfaces -> {mesh_dir}")
+            nv = n_vertices(surf)
+            sessions[label] = (hemi, ref, nv)
+            os.makedirs(wdir, exist_ok=True)
+            put(surf, f"{wdir}/{label}.white.surf.gii", args.link)
+            if args.inflated:
+                infl = f"{BASE}/msm_inputs/{sub}/{ref}/{sub}_{ref}_hemi-{hemi}.inflated.surf.gii"
+                if os.path.isfile(infl) and n_vertices(infl) == nv:
+                    os.makedirs(idir, exist_ok=True)
+                    put(infl, f"{idir}/{label}.inflated.surf.gii", args.link)
+                    n_infl += 1
+    print(f"{sub} ({tex}, reference mesh): {len(sessions)} session surfaces -> {out}/white/hemi-*"
+          + (f", {n_infl} inflated -> {out}/inflated/hemi-*" if args.inflated else ""))
     if not sessions:
         print(f"  none under {BASE}/surfaces_on_ref/{tex}/{sub}/ "
               f"(run resample_to_ref.py --texture {tex} --sub {sub})")
         return
 
-    # ---- per region: resampled bands + the painting itself ---------------------------
+    # ---- per region: <ROI>/dom_band/ and <ROI>/det_band/, each with the painting -------
+    kinds = {"dom_band": "dom_band_from_bands", "det_band": "det_band_from_bands"}
     for roi in rois:
-        rdir = f"{out}/{roi}"
-        os.makedirs(rdir, exist_ok=True)
-        done, notes = 0, []
+        counts, notes = {k: 0 for k in kinds}, []
         for label, (hemi, ref, nv) in sessions.items():
             paint = f"{BASE}/{sub}/rois/{roi}/{sub}_hemi-{hemi}_{roi}.gii"
-            on = f"{BASE}/spangy_on_ref/{tex}/{sub}/hemi-{hemi}/{label}_on_{ref}"
-            band, det = f"{on}.dom_band_from_bands.func.gii", f"{on}.det_band_from_bands.func.gii"
             if not os.path.isfile(paint):
                 notes.append(f"{label}: no painting at {paint}")
                 continue
-            if not os.path.isfile(band):
-                notes.append(f"{label}: no resampled band map (run resample_spangy_bands.py "
-                             f"--texture {tex} --sub {sub})")
+            if n_vertices(paint) != nv:
+                notes.append(f"{label}: painting has {n_vertices(paint)} vertices, "
+                             f"reference mesh {nv} -> skipped")
                 continue
-            sizes = {"painting": n_vertices(paint), "band map": n_vertices(band)}
-            bad = {k: v for k, v in sizes.items() if v != nv}
-            if bad:
-                notes.append(f"{label}: vertex counts differ from the reference mesh ({nv}): "
-                             f"{bad} -> skipped")
-                continue
-            put(band, f"{rdir}/{label}.dom_band.gii", args.link)
-            if os.path.isfile(det) and n_vertices(det) == nv:
-                put(det, f"{rdir}/{label}.det_band.gii", args.link)
-            put(paint, f"{rdir}/roi_used_{label}_{roi}.gii", args.link)
-            done += 1
-        print(f"  {roi:<10} {done} sessions -> {rdir}")
+            on = f"{BASE}/spangy_on_ref/{tex}/{sub}/hemi-{hemi}/{label}_on_{ref}"
+            for kind, suffix in kinds.items():
+                src = f"{on}.{suffix}.func.gii"
+                if not os.path.isfile(src):
+                    notes.append(f"{label}: no {suffix} (run resample_spangy_bands.py "
+                                 f"--texture {tex} --sub {sub})")
+                    continue
+                if n_vertices(src) != nv:
+                    notes.append(f"{label}: {suffix} has {n_vertices(src)} vertices, "
+                                 f"reference mesh {nv} -> skipped")
+                    continue
+                kdir = f"{out}/{roi}/{kind}"
+                os.makedirs(kdir, exist_ok=True)
+                put(src, f"{kdir}/{label}.{kind}.gii", args.link)
+                put(paint, f"{kdir}/roi_used_{label}_{roi}.gii", args.link)
+                counts[kind] += 1
+        print(f"  {roi:<10} dominant {counts['dom_band']} / determinant {counts['det_band']} "
+              f"sessions -> {out}/{roi}/{{dom_band,det_band}}")
         for n in notes:
             print(f"      {n}")
 
-    print(f"\nIn the hub: mesh directory {mesh_dir}\n"
-          f"            texture directory {out}/<ROI>, filter 'dom_band', texture and ROI on Auto")
+    print(f"\nIn the hub: mesh directory   {out}/white/hemi-L  (or inflated/, or hemi-R)\n"
+          f"            texture directory {out}/<ROI>/dom_band  (or det_band), texture and ROI on Auto")
 
 
 if __name__ == "__main__":
