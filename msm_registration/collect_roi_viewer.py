@@ -33,16 +33,18 @@ In the hub: mesh directory = roi_viewer/<sub>/meshes, texture directory =
 roi_viewer/<sub>/<ROI>, texture filter "dom_band", texture and ROI on "Auto".
 
 With --onref, under roi_viewer/<sub>/onref_<texture>/:
+(onref<nn> in every name = on the reference mesh of session <nn>, e.g. onref10)
     white/hemi-L/, white/hemi-R/
-        <sub>_<ses>_hemi-<H>.white.surf.gii       session's own shape, resampled to the reference mesh
-    inflated/hemi-L/, inflated/hemi-R/            (--inflated)
-        <sub>_<ses>_hemi-<H>.inflated.surf.gii    reference session's inflated surface, one per session
+        <sub>_<ses>_hemi-<H>_onref<nn>.white.surf.gii        session's own shape, resampled
+    inflated/hemi-L/, inflated/hemi-R/                       (--inflated)
+        <sub>_<ses>_hemi-<H>_onref<nn>.refinflated.surf.gii  the REFERENCE session's inflated
+                                                             surface (same for every session)
     <ROI>/dom_band/
-        <sub>_<ses>_hemi-<H>.dom_band.gii         dom_band_from_bands (resample_spangy_bands.py)
-        roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii   your painting, copied for every session
+        <sub>_<ses>_hemi-<H>_onref<nn>.dom_band.gii          dom_band_from_bands
+        roi_used_<sub>_<ses>_hemi-<H>_onref<nn>_<ROI>.gii    your painting, copied per session
     <ROI>/det_band/
-        <sub>_<ses>_hemi-<H>.det_band.gii         det_band_from_bands
-        roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii   same painting
+        <sub>_<ses>_hemi-<H>_onref<nn>.det_band.gii          det_band_from_bands
+        roi_used_<sub>_<ses>_hemi-<H>_onref<nn>_<ROI>.gii    same painting
 In the hub: mesh directory = white/hemi-L (or inflated/hemi-L, or hemi-R), texture directory
 = <ROI>/dom_band or <ROI>/det_band, texture and ROI on "Auto".
 """
@@ -145,6 +147,12 @@ def main():
           f"            texture directory {out}/<ROI>, filter 'dom_band', texture and ROI on Auto")
 
 
+def onref_tag(ref):
+    """'ses-10' -> 'onref10'. Written without 'ses-' on purpose: the hub reads the session
+    from the first ses-<nn> in a file name, and a second one could pair the wrong files."""
+    return "onref" + ref.split("-", 1)[1]
+
+
 def collect_onref(args):
     """Reference-mesh version: surfaces_on_ref + spangy_on_ref + the painted region."""
     sub, tex = args.sub, args.texture
@@ -164,13 +172,14 @@ def collect_onref(args):
             ref = re.search(r"_on_(ses-\d+)", name).group(1)
             nv = n_vertices(surf)
             sessions[label] = (hemi, ref, nv)
+            tag = onref_tag(ref)
             os.makedirs(wdir, exist_ok=True)
-            put(surf, f"{wdir}/{label}.white.surf.gii", args.link)
+            put(surf, f"{wdir}/{label}_{tag}.white.surf.gii", args.link)
             if args.inflated:
                 infl = f"{BASE}/msm_inputs/{sub}/{ref}/{sub}_{ref}_hemi-{hemi}.inflated.surf.gii"
                 if os.path.isfile(infl) and n_vertices(infl) == nv:
                     os.makedirs(idir, exist_ok=True)
-                    put(infl, f"{idir}/{label}.inflated.surf.gii", args.link)
+                    put(infl, f"{idir}/{label}_{tag}.refinflated.surf.gii", args.link)
                     n_infl += 1
     print(f"{sub} ({tex}, reference mesh): {len(sessions)} session surfaces -> {out}/white/hemi-*"
           + (f", {n_infl} inflated -> {out}/inflated/hemi-*" if args.inflated else ""))
@@ -205,8 +214,9 @@ def collect_onref(args):
                     continue
                 kdir = f"{out}/{roi}/{kind}"
                 os.makedirs(kdir, exist_ok=True)
-                put(src, f"{kdir}/{label}.{kind}.gii", args.link)
-                put(paint, f"{kdir}/roi_used_{label}_{roi}.gii", args.link)
+                tag = onref_tag(ref)
+                put(src, f"{kdir}/{label}_{tag}.{kind}.gii", args.link)
+                put(paint, f"{kdir}/roi_used_{label}_{tag}_{roi}.gii", args.link)
                 counts[kind] += 1
         print(f"  {roi:<10} dominant {counts['dom_band']} / determinant {counts['det_band']} "
               f"sessions -> {out}/{roi}/{{dom_band,det_band}}")

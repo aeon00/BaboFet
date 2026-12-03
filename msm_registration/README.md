@@ -573,7 +573,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `spangy_on_ref/<texture>/` | 5 (compare) / 6 (`--save-gii`) | resampled textures (and surfaces) as GIFTI |
 | `spangy_route_comparison/<texture>/` | 5 (compare) | route comparison tables |
 | `route_viewer/<ROUTE>/` | 5 (viewer) | inflated surfaces + textures per route, for the viewer hub |
-| `roi_viewer/<sub>/onref_<tex>/` | 5 (viewer) | `collect_roi_viewer.py --onref`: `white/hemi-<H>/`, `inflated/hemi-<H>/`, and per region `<ROI>/dom_band/` and `<ROI>/det_band/` (each with the `roi_used_*` files), all on the reference mesh |
+| `roi_viewer/<sub>/onref_<tex>/` | 5 (viewer) | `collect_roi_viewer.py --onref`: `white/hemi-<H>/`, `inflated/hemi-<H>/`, and per region `<ROI>/dom_band/` and `<ROI>/det_band/` (each with the `roi_used_*` files), all on the reference mesh; every name carries `_onref<nn>` (e.g. `_onref10`), and the inflated files are named `.refinflated` because they are the reference session's own inflated surface |
 | `logs/` | 5 | SPANGY job logs (`spangy_pymesh_<job>_<task>.out/.err`) |
 
 ---
