@@ -11,14 +11,18 @@
 #   <prefix>.inflated.surf.gii    inflated surface (QC / visualisation)
 #   <prefix>.sphere.surf.gii      sphere, centred at origin, radius 100            -> --inmesh / --refmesh
 #   <prefix>.sulc.func.gii        sulcal depth (FreeSurfer convention)              -> --indata / --refdata
-#   <prefix>.curv.func.gii        mean curvature on the anatomical surface          -> optional data / later levels
-#   <prefix>.dpfstar.func.gii     DPF-star sulcal depth (slam)                      -> alternative --indata / --refdata
+#   <prefix>.curv.func.gii        slam mean curvature (z-filtered, as in SPANGY)    -> optional data / QC
+#   <prefix>.principal_curv.func.gii  slam principal curvatures k1, k2
+#   <prefix>.dpfstar.func.gii     DPF-star, slam.sulcal_depth.dpf_star              -> alternative --indata / --refdata
 #   <prefix>.dpfstar.func.json    DPF-star parameters and scale factor lc
-#   <prefix>.sphere_distortion.func.gii   areal distortion anat -> sphere (QC)
+#   <prefix>.sphere_distortion.func.gii   areal distortion anat -> sphere (QC, MSM estimate_metric_distortion)
 #   <prefix>.qc.txt               QC summary (flipped triangles, radius, ranges)
 #
-# Requirements: FreeSurfer (mris_*; FS_LICENSE set), Connectome Workbench
-# (wb_command), python3 with nibabel + numpy, and slam for DPF-star.
+# Tools: FreeSurfer for inflation and the sphere (mris_convert, mris_smooth,
+# mris_inflate, mris_sphere; FS_LICENSE set), slam for curvature and DPF-star, MSM
+# (estimate_metric_distortion) for the distortion map. No Workbench: the small file
+# operations (centre/radius of the sphere, GIFTI structure tags, sign flip) are done
+# by msm_tools.py with nibabel + numpy.
 # The input must be a closed, genus-0 triangle mesh (one hemisphere).
 # =============================================================================
 set -euo pipefail
@@ -51,7 +55,7 @@ case "$HEMI" in
     *) echo "Hemisphere must be L or R (got '$HEMI')" >&2; exit 1 ;;
 esac
 
-for cmd in mris_convert mris_smooth mris_inflate mris_sphere wb_command "$PYTHON"; do
+for cmd in mris_convert mris_smooth mris_inflate mris_sphere estimate_metric_distortion "$PYTHON"; do
     command -v "$cmd" >/dev/null || { echo "Missing command: $cmd" >&2; exit 1; }
 done
 [[ -f "$IN" ]] || { echo "Input not found: $IN" >&2; exit 1; }
@@ -113,40 +117,53 @@ rm -f "$OUT/$FSH.$PREFIX.sulc.func.gii"
 # (same vertices/order as the sphere; mris_convert preserves vertex order).
 cp "$IN" "$OUT/$PREFIX.anat.surf.gii"
 
-# ---- 6. MSM-ready sphere: centred at origin, radius exactly 100 --------------
-log "Recentring sphere and setting radius to 100"
-wb_command -surface-modify-sphere "$WORK/$PREFIX.sphere_raw.surf.gii" 100 \
-    "$OUT/$PREFIX.sphere.surf.gii" -recenter
+TOOLS=("$PYTHON" "$SCRIPT_DIR/msm_tools.py")
 
-# ---- 7. Metadata (lets Workbench / MSM know what each file is) ---------------
-wb_command -set-structure "$OUT/$PREFIX.anat.surf.gii"     "$STRUCT" -surface-type ANATOMICAL
-wb_command -set-structure "$OUT/$PREFIX.inflated.surf.gii" "$STRUCT" -surface-type INFLATED
-wb_command -set-structure "$OUT/$PREFIX.sphere.surf.gii"   "$STRUCT" -surface-type SPHERICAL
-wb_command -set-structure "$OUT/$PREFIX.sulc.func.gii"     "$STRUCT"
+# ---- 6. MSM-ready sphere: centred at origin, radius exactly 100 --------------
+# (least-squares sphere centre moved to the origin, every vertex at radius 100)
+log "Recentring sphere and setting radius to 100"
+"${TOOLS[@]}" fix-sphere "$WORK/$PREFIX.sphere_raw.surf.gii" "$OUT/$PREFIX.sphere.surf.gii" \
+    --radius 100 --hemi "$HEMI"
+
+# ---- 7. Metadata (GIFTI structure tags, as wb -set-structure wrote them) -----
+"${TOOLS[@]}" set-structure "$OUT/$PREFIX.anat.surf.gii"     "$HEMI" --type ANATOMICAL
+"${TOOLS[@]}" set-structure "$OUT/$PREFIX.inflated.surf.gii" "$HEMI" --type INFLATED
+"${TOOLS[@]}" set-structure "$OUT/$PREFIX.sulc.func.gii"     "$HEMI"
 
 if [[ "$SULC_HCP_SIGN" == 1 ]]; then
     log "Flipping sulc sign (HCP convention)"
-    wb_command -metric-math "var * -1" "$OUT/$PREFIX.sulc.func.gii" \
-        -var var "$OUT/$PREFIX.sulc.func.gii"
+    "${TOOLS[@]}" flip "$OUT/$PREFIX.sulc.func.gii" "$OUT/$PREFIX.sulc.func.gii" --hemi "$HEMI"
 fi
 
-# ---- 8. Curvature + distortion ----------------------------------------------
-log "Computing mean curvature and sphere distortion"
-wb_command -surface-curvature "$OUT/$PREFIX.anat.surf.gii" -mean "$OUT/$PREFIX.curv.func.gii"
-wb_command -set-structure "$OUT/$PREFIX.curv.func.gii" "$STRUCT"
-wb_command -surface-distortion "$OUT/$PREFIX.anat.surf.gii" "$OUT/$PREFIX.sphere.surf.gii" \
-    "$OUT/$PREFIX.sphere_distortion.func.gii"
-
-# ---- 9. DPF-star (computed on the same anatomical mesh as the sphere) --------
+# ---- 8. Curvature (slam) + DPF-star (slam) -----------------------------------
+# One slam run on the same anatomical mesh as the sphere: slam's principal and mean
+# curvature, and slam.sulcal_depth.dpf_star (which uses slam's curvature internally).
 QC_EXTRA=()
+DPF_ARGS=()
 if [[ "$COMPUTE_DPFSTAR" == 1 ]]; then
-    log "Computing DPF-star (alpha=$DPF_ALPHA, adaptation=$DPF_ADAPTATION)"
-    "$PYTHON" "$SCRIPT_DIR/compute_dpf_star.py" \
-        "$OUT/$PREFIX.anat.surf.gii" "$OUT/$PREFIX.dpfstar.func.gii" \
-        --alpha "$DPF_ALPHA" --adaptation "$DPF_ADAPTATION"
-    wb_command -set-structure "$OUT/$PREFIX.dpfstar.func.gii" "$STRUCT"
-    QC_EXTRA=(--dpfstar "$OUT/$PREFIX.dpfstar.func.gii")
+    log "Computing slam curvature and DPF-star (alpha=$DPF_ALPHA, adaptation=$DPF_ADAPTATION)"
+    DPF_OUT="$OUT/$PREFIX.dpfstar.func.gii"
+else
+    log "Computing slam curvature (DPF-star skipped)"
+    DPF_OUT="$WORK/$PREFIX.dpfstar_unused.func.gii"
+    DPF_ARGS=(--skip-dpf)
 fi
+"$PYTHON" "$SCRIPT_DIR/compute_dpf_star.py" ${DPF_ARGS[@]+"${DPF_ARGS[@]}"} \
+    "$OUT/$PREFIX.anat.surf.gii" "$DPF_OUT" \
+    --alpha "$DPF_ALPHA" --adaptation "$DPF_ADAPTATION" \
+    --curv-out "$OUT/$PREFIX.curv.func.gii" \
+    --principal-out "$OUT/$PREFIX.principal_curv.func.gii"
+"${TOOLS[@]}" set-structure "$OUT/$PREFIX.curv.func.gii" "$HEMI"
+"${TOOLS[@]}" set-structure "$OUT/$PREFIX.principal_curv.func.gii" "$HEMI"
+if [[ "$COMPUTE_DPFSTAR" == 1 ]]; then
+    "${TOOLS[@]}" set-structure "$DPF_OUT" "$HEMI"
+    QC_EXTRA=(--dpfstar "$DPF_OUT")
+fi
+
+# ---- 9. Sphere distortion (MSM) ----------------------------------------------
+log "Computing areal distortion anat -> sphere (estimate_metric_distortion)"
+"${TOOLS[@]}" distortion "$OUT/$PREFIX.anat.surf.gii" "$OUT/$PREFIX.sphere.surf.gii" \
+    "$OUT/$PREFIX.sphere_distortion.func.gii" --hemi "$HEMI"
 
 # ---- 10. QC ------------------------------------------------------------------
 log "Running QC"

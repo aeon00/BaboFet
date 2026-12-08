@@ -119,7 +119,18 @@ Check the environment on the login node before submitting anything:
 ```bash
 bash run_prep_msm_slurm.sh check      # prep: FreeSurfer, Workbench, python
 bash run_msm_slurm.sh check           # registration: msm, Workbench, python
+$PYTHON msm_tools.py check            # the MSM tools the pipeline now uses instead of Workbench
 ```
+
+**Tools used (December 2026 update).** FreeSurfer makes the inflated surface and the
+sphere; slam computes every curvature and the DPF-star (`slam.sulcal_depth.dpf_star`, no
+other implementation); MSM registers (`msm`) and does every resampling, chaining and
+distortion map (`msmapplywarp`, `msmresamplemetric`, `estimate_metric_distortion`, wrapped
+in `msm_tools.py`). The few file operations MSM does not do (sphere centre and radius,
+GIFTI structure tags, sign flip) are done with nibabel + numpy in `msm_tools.py`.
+Workbench is no longer called by: `prep_msm_surface.sh`, `chain_to_reference.sh`,
+`resample_to_ref.py`, `resample_spangy_bands.py`, `propagate_roi.py`,
+`compare_spangy_routes.py`.
 
 For manual work in a shell: `export NEED_FREESURFER=0; source env_setup.sh`, then use `$PYTHON`.
 
@@ -128,7 +139,7 @@ For manual work in a shell: `export NEED_FREESURFER=0; source env_setup.sh`, the
 ## Step 1 — Prepare MSM inputs
 
 **Scripts:** `run_prep_msm_slurm.sh` (batch), `prep_msm_surface.sh` (one surface),
-`compute_dpf_star.py`, `dpf_star_lib.py`, `qc_msm_inputs.py`
+`compute_dpf_star.py`, `msm_tools.py`, `qc_msm_inputs.py`
 
 ```bash
 bash run_prep_msm_slurm.sh list     # builds msm_inputs/joblist.txt from the Pymesh folders
@@ -141,14 +152,16 @@ For each hemisphere surface, `prep_msm_surface.sh`:
    (this also produces **sulc**) and maps it to a **sphere** (`mris_sphere`, the slow step).
 2. Converts back to GIFTI. Sulc is converted with nibabel, because `mris_convert -c`
    prepends `lh.`/`rh.` to the output name.
-3. Recentres the sphere at the origin with **radius 100**, as MSM expects
-   (`wb_command -surface-modify-sphere`).
-4. Sets hemisphere and surface-type metadata, computes mean curvature and the
-   anatomy→sphere areal distortion.
-5. Computes **DPF-star** on the original mesh (`compute_dpf_star.py`, alpha 500,
-   `volume_hull`). It uses `dpf_star` from the installed slam if available, otherwise the
-   bundled copy `dpf_star_lib.py`.
-6. Runs QC (`qc_msm_inputs.py`).
+3. Recentres the sphere at the origin (least-squares sphere centre) with **radius 100**,
+   as MSM expects (`msm_tools.py fix-sphere`).
+4. Sets hemisphere and surface-type metadata (`msm_tools.py set-structure`).
+5. With **slam** on the original mesh (`compute_dpf_star.py`): principal curvatures and the
+   z-filtered mean curvature (`slam.curvature.curvatures_and_derivatives`, as in SPANGY) →
+   `.curv.func.gii`, `.principal_curv.func.gii`; and **DPF-star** with slam's own
+   `slam.sulcal_depth.dpf_star` (alpha 500, `volume_hull`; it computes slam's curvature
+   itself). No fallback implementation: the script stops if slam lacks `dpf_star`.
+6. Anatomy→sphere areal distortion with MSM's `estimate_metric_distortion`.
+7. Runs QC (`qc_msm_inputs.py`).
 
 **Why spheres:** MSM registers spheres, not folded surfaces. Every sphere has the same
 shape, so it serves as a common space. The sphere is **the same mesh** as the original:
@@ -300,12 +313,15 @@ REF=first bash chain_to_reference.sh         # reference = earliest session
 ```
 
 Combines the links so every session maps directly onto the reference session, using
-`wb_command -surface-sphere-project-unproject` (no new MSM run). One step, from session a
-to session b:
+MSM's `msmapplywarp` (no new MSM registration). One step, from session a to session b:
 
-- **forward:** project the current sphere onto `sphere_a`, then unproject from `reg(a→b)`;
+- **forward:** `msmapplywarp current -original sphere_a -deformed reg(a→b)`;
   the sphere is now in b's space;
-- **backward** (for `REF=first`): project onto `reg(a→b)`, then unproject from `sphere_a`.
+- **backward** (for `REF=first`): `-original reg(a→b) -deformed sphere_a`.
+
+Each result is put back at radius 100. Chain distortion: `estimate_metric_distortion`.
+Surfaces onto the reference mesh (`resample_to_ref.py`): `msmapplywarp ref_sphere -anat
+chained_sphere session_anat`.
 
 Each landing point lies inside a triangle of one sphere; the next link says where that
 triangle went, and the point keeps its position within the triangle.
@@ -424,7 +440,7 @@ To rewrite existing maps without rerunning SPANGY: `$PYTHON recompute_det_band.p
 which also updates the `det_area_pct_*` columns.
 
 `resample_spangy_bands.py` moves those per-band values and the curvature to the reference mesh
-with area-weighted interpolation, then recomputes the dominant band there with slam's rule,
+with MSM adaptive barycentric interpolation, then recomputes the dominant band there with slam's rule,
 instead of resampling the band labels themselves. Output in
 `spangy_on_ref/<texture>/<sub>/hemi-<H>/`: `<label>_on_<ref>.dom_band_from_bands.func.gii`,
 `.frecomposed.func.gii`, `.filt_mean_curv.func.gii` and `.band_margin.func.gii` (how clearly the
@@ -486,11 +502,11 @@ copying; `--link` makes symlinks instead. A `manifest.csv` per route records eve
 ### Moving any texture onto the reference mesh by hand
 
 ```bash
-wb_command -metric-resample  tex_sesXX.func.gii \
+$PYTHON msm_tools.py resample  tex_sesXX.func.gii \
     msm_chained/sulc/<sub>/hemi-L/<sub>_hemi-L_ses-XX_in_ses-RR.sphere.surf.gii \
     msm_inputs/<sub>/ses-RR/<sub>_ses-RR_hemi-L.sphere.surf.gii \
-    BARYCENTRIC  out.func.gii  -largest            # categorical (band labels)
-# continuous values: ADAP_BARY_AREA out.func.gii -area-surfs <sesXX anat> <ses-RR anat>
+    out.func.gii --method nearest       # categorical (band labels): nearest vertex
+# continuous values: --method adap_bary (default; MSM adaptive barycentric)
 ```
 
 ---
@@ -585,8 +601,8 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `env_setup.sh` | sourced | modules, conda env, FreeSurfer licence, tool checks; exports `$PYTHON` |
 | `run_prep_msm_slurm.sh` | login → SLURM | Step 1 batch: `check` / `list` / `submit` |
 | `prep_msm_surface.sh` | SLURM task | Step 1 for one surface |
-| `compute_dpf_star.py` | called by prep | DPF-star texture on one mesh |
-| `dpf_star_lib.py` | imported | fallback copy of the DPF / DPF-star implementation |
+| `compute_dpf_star.py` | called by prep | slam curvature + slam DPF-star on one mesh |
+| `msm_tools.py` | imported / CLI | MSM tool wrappers (applywarp, anat, resample, distortion) + GIFTI tags, sphere radius |
 | `qc_msm_inputs.py` | called by prep / QC scripts | QC of one prepared surface |
 | `rerun_qc.sh` | login | QC of all prepared surfaces, PASS/FAIL summary |
 | `fix_sphere_flips.py` | called by fix script | removes folded triangles from one sphere |
@@ -623,8 +639,10 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 - **Chaining.** Composing links (01→02, 02→04, …) into one mapping per session onto the
   reference session. Errors add up along the chain.
 - **Resampling.** Moving data, or a surface's geometry, from one mesh onto another,
-  using two aligned spheres. Labels use the nearest/largest weight (`-largest`);
-  continuous values use area-weighted barycentric interpolation (`ADAP_BARY_AREA`).
+  using two aligned spheres, with MSM (`msmresamplemetric`). Labels take the value of
+  the nearest vertex; continuous values use adaptive barycentric interpolation
+  (`-adap_bary`). Unlike Workbench's `ADAP_BARY_AREA`, it does not weight by the
+  anatomical vertex areas.
 - **Registration vs analysis texture.** Registration is driven by sulc or DPF-star.
   SPANGY analyses mean curvature. Evaluate registrations on a feature that was not used to
   drive them.

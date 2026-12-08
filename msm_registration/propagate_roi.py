@@ -20,8 +20,8 @@ Workflow
           into one timelapse .npz per region, for spangy_viewer_hub.py.
        b. BACK TO THE ORIGINAL MESHES: moves the painted region from the reference
           mesh to every session's original mesh through the chained MSM spheres
-          (reference sphere -> session sphere; area-weighted, so each original
-          vertex gets the fraction of its area inside the region, then >= 0.5).
+          (reference sphere -> session sphere; MSM adaptive barycentric, so each original
+          vertex gets an interpolated share of the region, kept where >= 0.5).
        c. RAW VALUES: reads the SPANGY outputs of the original meshes inside the
           region — no band value is ever interpolated.
 
@@ -79,19 +79,18 @@ import argparse
 import glob
 import os
 import re
-import subprocess
+import sys
 import tempfile
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msm_tools   # noqa: E402
 
 BASE = "/envau/work/meca/users/dienye.h/python_files/Babofet"
 
 
 # --- io (same conventions as resample_spangy_bands.py) -----------------------------
-def wb(*args):
-    subprocess.run(["wb_command", *map(str, args)], check=True, stdout=subprocess.DEVNULL)
-
-
 def load_metric(path):
     import nibabel as nib
     d = nib.load(path).agg_data()
@@ -107,7 +106,7 @@ def save_metric(values, path, struct):
                                  datatype="NIFTI_TYPE_FLOAT32") for k in range(values.shape[1])])
     nib.save(img, path)
     if struct:
-        wb("-set-structure", path, struct)
+        msm_tools.set_structure(path, struct)
 
 
 def load_surf(path):
@@ -341,8 +340,7 @@ def main():
                     continue
                 else:
                     f_frac = f"{tmp}/frac.func.gii"
-                    wb("-metric-resample", f_roi_ref, ref_sphere, sph, "ADAP_BARY_AREA", f_frac,
-                       "-area-surfs", ref_anat, anat)
+                    msm_tools.resample(f_roi_ref, ref_sphere, sph, f_frac, "adap_bary")
                     frac = np.clip(load_metric(f_frac), 0, 1)
                 masks = frac >= args.threshold
                 lab = np.where(masks.any(1), masks.argmax(1) + 1, 0)
@@ -355,8 +353,7 @@ def main():
                 else:
                     f_b, f_bb = f"{tmp}/b.func.gii", f"{tmp}/bb.func.gii"
                     save_metric(masks.astype(float), f_b, struct)
-                    wb("-metric-resample", f_b, sph, ref_sphere, "ADAP_BARY_AREA", f_bb,
-                       "-area-surfs", anat, ref_anat)
+                    msm_tools.resample(f_b, sph, ref_sphere, f_bb, "adap_bary")
                     back = load_metric(f_bb) >= args.threshold
                 surf_onref = (f"{base}/surfaces_on_ref/{tex}/{sub}/hemi-{hemi}/"
                               f"{label}_on_{ref}.anat.surf.gii")

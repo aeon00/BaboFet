@@ -9,24 +9,26 @@
 #   TEXTURE=dpfstar bash chain_to_reference.sh      # use the DPF-star registrations
 #   REF=first bash chain_to_reference.sh            # reference = earliest session
 #
-# How the links are combined (wb_command -surface-sphere-project-unproject):
-#   forward  a -> b : sphere currently in a-space, project to sphere_a,
-#                     unproject from reg(a->b)            -> now in b-space
-#   backward b -> a : sphere currently in b-space, project to reg(a->b),
-#                     unproject from sphere_a             -> now in a-space
+# How the links are combined (MSM msmapplywarp, via msm_tools.py applywarp):
+#   forward  a -> b : sphere currently in a-space, -original sphere_a,
+#                     -deformed reg(a->b)                 -> now in b-space
+#   backward b -> a : sphere currently in b-space, -original reg(a->b),
+#                     -deformed sphere_a                  -> now in a-space
+# (each result is put back at radius exactly 100)
 # Each session starts from its own sphere and follows the links to the
 # reference, so every output keeps that session's own vertices.
 #
 # Output, per animal/hemisphere, in  msm_chained/<texture>/<sub>/hemi-<H>/ :
 #   <sub>_hemi-<H>_ses-XX_in_ses-RR.sphere.surf.gii   session XX on the reference sphere
 #   <sub>_hemi-<H>_ses-XX_in_ses-RR.distortion.func.gii   areal distortion of the full chain
+#                                                     (MSM estimate_metric_distortion)
 #   <sub>_hemi-<H>_ses-XX_in_ses-RR.<texture>.on_ref.func.gii  QC: texture moved onto ref mesh
 #   <sub>_hemi-<H>_chain_qc.txt                       correlation with the reference + distortion
 #
 # To move ANY texture of session XX (e.g. a SPANGY band map) onto the reference mesh:
-#   wb_command -metric-resample tex_sesXX.func.gii <..._ses-XX_in_ses-RR.sphere.surf.gii> \
-#       <ref sphere from msm_inputs> ADAP_BARY_AREA out.func.gii \
-#       -area-surfs <sesXX anat.surf.gii> <ref anat.surf.gii>
+#   $PYTHON msm_tools.py resample tex_sesXX.func.gii <..._ses-XX_in_ses-RR.sphere.surf.gii> \
+#       <ref sphere from msm_inputs> out.func.gii [--method nearest for labels]
+#   (MSM msmresamplemetric, adaptive barycentric by default)
 # =============================================================================
 set -euo pipefail
 
@@ -39,8 +41,10 @@ TEXTURE=${TEXTURE:-sulc}          # which registrations to chain: sulc | dpfstar
 REF=${REF:-last}                  # last (oldest gestational age) | first
 # -----------------------------------------------------------------------------
 
-export NEED_FREESURFER=0
+export NEED_FREESURFER=0 NEED_MSM=1
 source "$CODE_DIR/env_setup.sh" > /dev/null
+TOOLS=("$PYTHON" "$CODE_DIR/msm_tools.py")
+"${TOOLS[@]}" check > /dev/null || { "${TOOLS[@]}" check; echo "MSM tools missing" >&2; exit 1; }
 
 sphere_of() { echo "$IN_ROOT/$1/$2/${1}_${2}_hemi-${3}.sphere.surf.gii"; }   # sub ses hemi
 anat_of()   { echo "$IN_ROOT/$1/$2/${1}_${2}_hemi-${3}.anat.surf.gii"; }
@@ -87,26 +91,24 @@ for regdir in "$REG_ROOT/$TEXTURE"/${1:-sub-*}/hemi-*; do
             step=$((step + 1)); nxt=$tmp/${s}_step${step}.surf.gii
             if [[ "$REF" == first ]]; then           # backward: pos -> PREV[pos]
                 a=${PREV[$pos]}
-                wb_command -surface-sphere-project-unproject "$cur" \
-                    "${REG[$a]}" "$(sphere_of "$sub" "$a" "$hemi")" "$nxt"
+                "${TOOLS[@]}" applywarp "$cur" "$nxt" \
+                    --original "${REG[$a]}" --deformed "$(sphere_of "$sub" "$a" "$hemi")"
                 pos=$a
             else                                     # forward: pos -> NEXT[pos]
-                wb_command -surface-sphere-project-unproject "$cur" \
-                    "$(sphere_of "$sub" "$pos" "$hemi")" "${REG[$pos]}" "$nxt"
+                "${TOOLS[@]}" applywarp "$cur" "$nxt" \
+                    --original "$(sphere_of "$sub" "$pos" "$hemi")" --deformed "${REG[$pos]}"
                 pos=${NEXT[$pos]}
             fi
             cur=$nxt
         done
         cp "$cur" "$out.sphere.surf.gii"
-        wb_command -set-structure "$out.sphere.surf.gii" \
-            "$([[ $hemi == L ]] && echo CORTEX_LEFT || echo CORTEX_RIGHT)" -surface-type SPHERICAL
+        "${TOOLS[@]}" set-structure "$out.sphere.surf.gii" "$hemi" --type SPHERICAL
 
         # QC: distortion of the whole chain, and this session's texture on the ref mesh
-        wb_command -surface-distortion "$(sphere_of "$sub" "$s" "$hemi")" "$out.sphere.surf.gii" \
-            "$out.distortion.func.gii"
-        wb_command -metric-resample "$(tex_of "$sub" "$s" "$hemi")" "$out.sphere.surf.gii" \
-            "$ref_sphere" ADAP_BARY_AREA "$out.$TEXTURE.on_ref.func.gii" \
-            -area-surfs "$(anat_of "$sub" "$s" "$hemi")" "$(anat_of "$sub" "$ref" "$hemi")"
+        "${TOOLS[@]}" distortion "$(sphere_of "$sub" "$s" "$hemi")" "$out.sphere.surf.gii" \
+            "$out.distortion.func.gii" --hemi "$hemi"
+        "${TOOLS[@]}" resample "$(tex_of "$sub" "$s" "$hemi")" "$out.sphere.surf.gii" \
+            "$ref_sphere" "$out.$TEXTURE.on_ref.func.gii" --hemi "$hemi"
         echo "  $s -> $ref  ($step link(s))"
     done
     rm -rf "$tmp"

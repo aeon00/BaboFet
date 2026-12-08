@@ -6,7 +6,8 @@ onto its animal's reference mesh WITHOUT interpolating band labels.
 SPANGY's dominant-band map is computed (slam.spangy.local_dominance_map) from
 continuous values: the filtered mean curvature recomposed in each band
 ("frecomposed") and the sign of the curvature. This script resamples those
-continuous values with area-weighted interpolation and recomputes the dominant
+continuous values with MSM's adaptive barycentric interpolation (msmresamplemetric,
+through msm_tools.py) and recomputes the dominant
 band on the reference mesh with exactly slam's rule. Band borders then fall where
 the signals actually cross, and dense meshes are averaged instead of subsampled.
 
@@ -16,7 +17,7 @@ Needs, per session (from spangy_babofet_pymesh.py, run after frecomposed was add
     <sub>/analysis/spangy_pymesh/textures/spangy_dom_band_<label>.gii   (for the check)
 and the chained spheres from chain_to_reference.sh.
 
-Usage (cluster, after `export NEED_FREESURFER=0; source env_setup.sh`):
+Usage (cluster, after `export NEED_FREESURFER=0 NEED_MSM=1; source env_setup.sh`):
     $PYTHON resample_spangy_bands.py                         # sulc registrations
     $PYTHON resample_spangy_bands.py --texture dpfstar
     $PYTHON resample_spangy_bands.py --sub sub-Aziza --roundtrip
@@ -38,7 +39,6 @@ import argparse
 import glob
 import os
 import re
-import subprocess
 import tempfile
 
 import sys
@@ -49,15 +49,12 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spangy_determinance import determinant_band   # noqa: E402
+import msm_tools   # noqa: E402
 
 BASE = "/envau/work/meca/users/dienye.h/python_files/Babofet"
 
 
 # --- io --------------------------------------------------------------------------
-def wb(*args):
-    subprocess.run(["wb_command", *map(str, args)], check=True, stdout=subprocess.DEVNULL)
-
-
 def load_metric(path):
     """(n_vertices, n_columns) array from a GIFTI metric with one or more columns."""
     d = nib.load(path).agg_data()
@@ -72,7 +69,7 @@ def save_metric(values, path, struct):
                                  datatype="NIFTI_TYPE_FLOAT32") for k in range(values.shape[1])])
     nib.save(img, path)
     if struct:
-        wb("-set-structure", path, struct)
+        msm_tools.set_structure(path, struct)
 
 
 def load_surf(path):
@@ -186,12 +183,12 @@ def main():
                     row["check_det_rule_matches_saved_map"] = agreement(
                         det_orig, load_metric(f_det)[:, 0], a_orig)
 
-                # 3. resample bands + curvature together, area-weighted, onto the reference mesh
+                # 3. resample bands + curvature together onto the reference mesh
+                #    (MSM msmresamplemetric, adaptive barycentric)
                 stack = f"{tmp}/stack.func.gii"
                 moved = f"{tmp}/moved.func.gii"
                 save_metric(np.column_stack([frec, curv]), stack, struct)
-                wb("-metric-resample", stack, sph, ref_sphere, "ADAP_BARY_AREA", moved,
-                   "-area-surfs", anat, ref_anat)
+                msm_tools.resample(stack, sph, ref_sphere, moved, "adap_bary")
                 m = load_metric(moved)
                 frec_ref, curv_ref = m[:, :-1], m[:, -1]
 
@@ -206,14 +203,13 @@ def main():
                 save_metric(curv_ref, f"{stem}.filt_mean_curv.func.gii", struct)
 
                 # principal curvatures: values only (directions are not resampled),
-                # same area-weighted interpolation as the bands
+                # same MSM interpolation as the bands
                 if os.path.isfile(f_princ):
                     princ = load_metric(f_princ)
                     if len(princ) == len(xyz_o):
                         save_metric(princ, f"{tmp}/princ.func.gii", struct)
-                        wb("-metric-resample", f"{tmp}/princ.func.gii", sph, ref_sphere,
-                           "ADAP_BARY_AREA", f"{tmp}/princ_moved.func.gii",
-                           "-area-surfs", anat, ref_anat)
+                        msm_tools.resample(f"{tmp}/princ.func.gii", sph, ref_sphere,
+                                           f"{tmp}/princ_moved.func.gii", "adap_bary")
                         save_metric(load_metric(f"{tmp}/princ_moved.func.gii"),
                                     f"{stem}.principal_curv.func.gii", struct)
                     else:
@@ -223,19 +219,17 @@ def main():
                 save_metric(det_ref, f"{stem}.det_band_from_bands.func.gii", struct)
                 save_metric(det_margin_ref, f"{stem}.det_band_margin.func.gii", struct)
 
-                # 6. compare with simple label resampling (the earlier method)
+                # 6. compare with simple label resampling (nearest vertex, MSM)
                 xyz_r, tri_r = load_surf(ref_anat)
                 a_ref = vertex_areas(xyz_r, tri_r)
                 lab_moved = f"{tmp}/lab_moved.func.gii"
                 save_metric(band_orig, f"{tmp}/lab.func.gii", struct)
-                wb("-metric-resample", f"{tmp}/lab.func.gii", sph, ref_sphere, "BARYCENTRIC",
-                   lab_moved, "-largest")
+                msm_tools.resample(f"{tmp}/lab.func.gii", sph, ref_sphere, lab_moved, "nearest")
                 band_largest = load_metric(lab_moved)[:, 0]
                 row["agree_with_label_resampling"] = agreement(band_ref, band_largest, a_ref)
                 det_moved = f"{tmp}/det_moved.func.gii"
                 save_metric(det_orig, f"{tmp}/det.func.gii", struct)
-                wb("-metric-resample", f"{tmp}/det.func.gii", sph, ref_sphere, "BARYCENTRIC",
-                   det_moved, "-largest")
+                msm_tools.resample(f"{tmp}/det.func.gii", sph, ref_sphere, det_moved, "nearest")
                 row["det_agree_with_label_resampling"] = agreement(
                     det_ref, load_metric(det_moved)[:, 0], a_ref)
                 row["share_near_tie"] = float(np.sum(a_ref[margin_ref < 0.05 * np.abs(frec_ref).max()])
@@ -245,21 +239,18 @@ def main():
                 if args.roundtrip:
                     back = f"{tmp}/back.func.gii"
                     save_metric(np.column_stack([frec_ref, curv_ref]), f"{tmp}/fwd.func.gii", struct)
-                    wb("-metric-resample", f"{tmp}/fwd.func.gii", ref_sphere, sph, "ADAP_BARY_AREA",
-                       back, "-area-surfs", ref_anat, anat)
+                    msm_tools.resample(f"{tmp}/fwd.func.gii", ref_sphere, sph, back, "adap_bary")
                     mb = load_metric(back)
                     band_back, _ = dominant_band(mb[:, :-1], mb[:, -1])
                     row["roundtrip_bands_method"] = agreement(band_back, band_orig, a_orig)
                     lab_back = f"{tmp}/lab_back.func.gii"
-                    wb("-metric-resample", lab_moved, ref_sphere, sph, "BARYCENTRIC",
-                       lab_back, "-largest")
+                    msm_tools.resample(lab_moved, ref_sphere, sph, lab_back, "nearest")
                     row["roundtrip_label_method"] = agreement(load_metric(lab_back)[:, 0],
                                                               band_orig, a_orig)
                     row["det_roundtrip_bands_method"] = agreement(
                         determinant_band(mb[:, :-1], min_band=args.det_min_band), det_orig, a_orig)
                     det_back = f"{tmp}/det_back.func.gii"
-                    wb("-metric-resample", det_moved, ref_sphere, sph, "BARYCENTRIC",
-                       det_back, "-largest")
+                    msm_tools.resample(det_moved, ref_sphere, sph, det_back, "nearest")
                     row["det_roundtrip_label_method"] = agreement(
                         load_metric(det_back)[:, 0], det_orig, a_orig)
 

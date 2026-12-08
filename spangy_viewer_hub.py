@@ -16,7 +16,8 @@ Two sources, one viewer:
 
 Features
   - directory pickers with quick-path presets (scanned from --base) and sub-folders
-  - Prev / Next / Play to cycle through meshes or sessions
+  - Prev / Next / Play to cycle through meshes or sessions; the view keeps your own
+    rotation and zoom while it steps (a camera preset or the other hemisphere resets it)
   - Sulci / Gyri / Both toggle + per-band checklist; label or continuous colouring
   - smooth band edges: boundaries drawn as contours of the lightly smoothed band
     map (strength adjustable, 0 = exact), no colour blending
@@ -1359,6 +1360,7 @@ def build_app(args):
             dcc.Interval(id="job-interval", interval=1500),
             dcc.Store(id="settings-store"),
             dcc.Store(id="camera-store"),
+            dcc.Store(id="view-key-store"),
         ]),
         html.Div(style={"flex": "1", "padding": "10px"}, children=[
             html.Div(id="view-status", style={"fontFamily": "sans-serif", "fontSize": "13px",
@@ -1529,52 +1531,77 @@ def build_app(args):
     def collect(*vals):
         return clean_settings(dict(zip([k for k, _, _ in SETTING_INPUTS], vals)))
 
+    # The camera you set by dragging/zooming is stored with the view it belongs to
+    # (source, preset, orientation options, hemisphere). Every new figure (Prev / Next /
+    # Play / any setting) is drawn with that stored camera, so stepping through meshes or
+    # sessions keeps your orientation instead of jumping back to the preset. Choosing a
+    # preset or orientation option, or moving to the other hemisphere, starts from the
+    # preset again.
     @app.callback(Output("camera-store", "data"), Input("mesh-graph", "relayoutData"),
                   Input("camera-radio", "value"), Input("orient-opts", "value"),
-                  State("camera-store", "data"))
-    def remember_camera(relayout, _c, _o, current):
+                  State("camera-store", "data"), State("view-key-store", "data"))
+    def remember_camera(relayout, _c, _o, current, key):
         if dash.ctx.triggered_id in ("camera-radio", "orient-opts"):
             return None
         if relayout and "scene.camera" in relayout:
-            return relayout["scene.camera"]
+            return dict(key=key, camera=relayout["scene.camera"])
+        if relayout and any(k.startswith("scene.camera.") for k in relayout):
+            # partial update (e.g. only the eye after a scroll zoom): merge into the stored one
+            cam = dict((current or {}).get("camera") or {})
+            for k, v in relayout.items():
+                if k.startswith("scene.camera."):
+                    parts = k.split(".")[2:]
+                    d = cam
+                    for q in parts[:-1]:
+                        d = d.setdefault(q, {})
+                    d[parts[-1]] = v
+            return dict(key=key, camera=cam)
         return current
 
     # -- main figure -------------------------------------------------------------- #
-    def current_figure(st):
+    def view_key(st, hemi):
+        return "|".join(str(st.get(k)) for k in ("source", "camera", "rotate180", "flip")) \
+            + f"|{hemi}"
+
+    def current_figure(st, stored=None):
         sc, i, info, stem = scene_from_settings(st)
         if sc is None:
-            return None, info, "Nothing to show yet.", stem
+            return None, info, "Nothing to show yet.", stem, None
         frame = sc.frame(i)
         kind = resolve_kind(st, sc, frame)
         idx = list(range(len(sc))) if st.get("source") == "npz" and st.get("fixed_scale") else [i]
         crange = continuous_range(sc, idx, st) if kind == "continuous" else None
         rd = render_data(frame, st, kind, crange)
         bounds = sc.bounds(idx, st.get("rotate180"))
-        uirev = "|".join(str(st.get(k)) for k in ("source", "camera", "rotate180", "flip"))
+        uirev = view_key(st, sc.hemi)
+        # your own camera if you moved it in this view, otherwise the preset
+        camera = (stored or {}).get("camera") if (stored or {}).get("key") == uirev else None
         title = f"{sc.title} — {frame['name']}" if st.get("source") == "npz" else frame["name"]
         fig = go.Figure(plotly_traces(rd, st))
-        fig.update_layout(**plotly_layout(bounds, scene_camera(st, sc.hemi), title, uirev))
+        fig.update_layout(**plotly_layout(bounds, scene_camera(st, sc.hemi, camera), title, uirev))
         warn = frame.get("warning", "")
         if kind == "label" and not colored_bands(st):
             warn = (warn + " · " if warn else "") + "No band selected for this Show mode."
-        return fig, info, warn, stem
+        return fig, info, warn, stem, uirev
 
     @app.callback(Output("mesh-graph", "figure"), Output("mesh-graph", "config"),
                   Output("match-info", "children"), Output("view-status", "children"),
-                  Input("settings-store", "data"))
-    def update_figure(st):
+                  Output("view-key-store", "data"),
+                  Input("settings-store", "data"), State("camera-store", "data"))
+    def update_figure(st, stored):
         if not st:
-            return no_update, no_update, no_update, no_update
+            return no_update, no_update, no_update, no_update, no_update
         try:
-            fig, info, warn, stem = current_figure(st)
+            fig, info, warn, stem, key = current_figure(st, stored)
         except Exception as e:
-            return go.Figure(), {"displaylogo": False}, "", f"Error: {e.__class__.__name__}: {e}"
+            return (go.Figure(), {"displaylogo": False}, "",
+                    f"Error: {e.__class__.__name__}: {e}", no_update)
         if fig is None:
-            return go.Figure(), {"displaylogo": False}, info, warn
+            return go.Figure(), {"displaylogo": False}, info, warn, no_update
         config = {"displaylogo": False,
                   "toImageButtonOptions": {"format": "png", "filename": stem or "spangy",
                                            "height": 1800, "width": 2000, "scale": 2}}
-        return fig, config, info, warn
+        return fig, config, info, warn, key
 
     # -- exports ------------------------------------------------------------------ #
     def launch(mode, spec, out, stem):
@@ -1611,7 +1638,7 @@ def build_app(args):
         except Exception as e:
             return f"Cannot create output directory: {e}"
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        camera = cam if "view" in (use_view or []) else None
+        camera = (cam or {}).get("camera") if "view" in (use_view or []) else None
         sequence = trig in ("btn-movie", "btn-pyvista") or (
             trig == "btn-html" and "anim" in (html_opts or []))
         try:

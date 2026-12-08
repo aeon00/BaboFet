@@ -7,6 +7,20 @@ from dash import dcc, html, Input, Output, State
 import numpy as np
 import os
 
+# Scatter plot colors: the first 4 variables are yellow, blue, green, red.
+# From the 5th variable on, Plotly's default color order is kept unchanged.
+CUSTOM_FIRST_COLORS = ['#FFD700', '#1F77B4', '#2CA02C', '#D62728']
+DEFAULT_COLORS = px.colors.qualitative.Plotly
+
+def scatter_color(i):
+    """Color for the i-th scatter variable (0-based)."""
+    if i < len(CUSTOM_FIRST_COLORS):
+        return CUSTOM_FIRST_COLORS[i]
+    return DEFAULT_COLORS[i % len(DEFAULT_COLORS)]
+
+# Sequence for Plotly Express (long enough that it never wraps back to yellow)
+SCATTER_COLORS = [scatter_color(i) for i in range(200)]
+
 # Initialize the Dash app
 app = dash.Dash(__name__, title="Interactive Data Visualization")
 
@@ -274,7 +288,8 @@ def update_graph(n_clicks, data, plot_type, x_var, y_vars, z_var, color_var, siz
                         mode='markers',
                         name=y_var,
                         marker=dict(
-                            size=df[size_var] if size_var else 8
+                            size=df[size_var] if size_var else 8,
+                            color=scatter_color(i)
                         ),
                         hovertext=hover_texts,
                         hoverinfo='text' if hover_texts else 'x+y+name'
@@ -463,6 +478,8 @@ def update_graph(n_clicks, data, plot_type, x_var, y_vars, z_var, color_var, siz
         
         # Create appropriate plot based on selection
         if plot_type == 'scatter':
+            # Use the same color order for discrete groups (first group yellow, etc.)
+            kwargs['color_discrete_sequence'] = SCATTER_COLORS
             if y_var:
                 fig = px.scatter(df, x=x_var, y=y_var, **kwargs)
             else:

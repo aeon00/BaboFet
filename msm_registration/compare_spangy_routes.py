@@ -20,8 +20,8 @@ Usage (cluster, after `export NEED_FREESURFER=0; source env_setup.sh`):
 
 Saved resampled ORIG textures (RESTEX):
     <BASE>/spangy_on_ref/<texture>/<sub>/hemi-<H>/
-        <sub>_<ses>_hemi-<H>_on_<ref>.dom_band.func.gii         (labels, nearest weight)
-        <sub>_<ses>_hemi-<H>_on_<ref>.filt_mean_curv.func.gii   (area-weighted)
+        <sub>_<ses>_hemi-<H>_on_<ref>.dom_band.func.gii         (labels, nearest vertex)
+        <sub>_<ses>_hemi-<H>_on_<ref>.filt_mean_curv.func.gii   (MSM adaptive barycentric)
 Comparison tables:
     <BASE>/spangy_route_comparison/<texture>/
         per_session.csv        one row per animal/hemisphere/session
@@ -32,6 +32,7 @@ import argparse
 import glob
 import json
 import os
+import sys
 import re
 import subprocess
 
@@ -44,8 +45,8 @@ BANDS = range(0, 7)
 
 
 # --- io ------------------------------------------------------------------------
-def wb(*args):
-    subprocess.run(["wb_command", *map(str, args)], check=True)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msm_tools   # noqa: E402
 
 
 def load_surf(path):
@@ -165,15 +166,11 @@ def main():
             # ---- RESTEX: resample the ORIG textures onto the reference mesh, keep them
             stem = f"{sdir}/{label}_on_{ref}"
             restex_band = f"{stem}.dom_band.func.gii"
-            wb("-metric-resample", f["orig_band"], sph, ref_sphere, "BARYCENTRIC",
-               restex_band, "-largest")
-            wb("-set-structure", restex_band, struct)
+            msm_tools.resample(f["orig_band"], sph, ref_sphere, restex_band, "nearest", struct)
             restex_curv = None
             if os.path.isfile(f["orig_curv"]):
                 restex_curv = f"{stem}.filt_mean_curv.func.gii"
-                wb("-metric-resample", f["orig_curv"], sph, ref_sphere, "ADAP_BARY_AREA",
-                   restex_curv, "-area-surfs", anat, ref_anat)
-                wb("-set-structure", restex_curv, struct)
+                msm_tools.resample(f["orig_curv"], sph, ref_sphere, restex_curv, "adap_bary", struct)
 
             # ---- load everything
             xyz_o, tri_o = load_surf(anat)

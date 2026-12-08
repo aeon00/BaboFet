@@ -3,12 +3,15 @@
 resample_to_ref.py — put every session's anatomical surface onto its animal's
 reference mesh (same vertices and triangles as the reference session), using the
 chained MSM spheres. Run once on the cluster after chain_to_reference.sh.
+The resampling is MSM's (msmapplywarp -anat, through msm_tools.py): for each vertex of
+the reference sphere, its position on the session's chained sphere gives, by
+barycentric interpolation, its coordinates on the session's anatomical surface.
 
 Each output keeps the session's OWN shape (size, folding at that age); only the
 triangulation is the reference's. SPANGY can then be run directly on these
 surfaces, and all its outputs share one vertex numbering per animal/hemisphere.
 
-Usage (cluster, after `export NEED_FREESURFER=0; source env_setup.sh`):
+Usage (cluster, after `export NEED_FREESURFER=0 NEED_MSM=1; source env_setup.sh`):
     $PYTHON resample_to_ref.py                     # all animals (sulc registrations)
     $PYTHON resample_to_ref.py --sub sub-Aziza
     $PYTHON resample_to_ref.py --texture dpfstar   # use the DPF-star chain instead
@@ -27,16 +30,15 @@ import argparse
 import glob
 import os
 import re
-import subprocess
+import sys
 
 import nibabel as nib
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msm_tools   # noqa: E402
+
 BASE = "/envau/work/meca/users/dienye.h/python_files/Babofet"
-
-
-def wb(*args):
-    subprocess.run(["wb_command", *map(str, args)], check=True)
 
 
 def load_surf(path):
@@ -71,7 +73,6 @@ def main():
     for hdir in sorted(glob.glob(f"{chain_root}/{args.sub}/hemi-*")):
         sub = os.path.basename(os.path.dirname(hdir))
         hemi = hdir[-1]
-        struct = "CORTEX_LEFT" if hemi == "L" else "CORTEX_RIGHT"
         spheres = sorted(glob.glob(f"{hdir}/{sub}_hemi-{hemi}_ses-*_in_ses-*.sphere.surf.gii"))
         if not spheres:
             continue
@@ -87,8 +88,7 @@ def main():
             ses = re.search(r"_(ses-\d+)_in_", sph).group(1)
             anat = f"{in_root}/{sub}/{ses}/{sub}_{ses}_hemi-{hemi}.anat.surf.gii"
             out = f"{odir}/{sub}_{ses}_hemi-{hemi}_on_{ref}.anat.surf.gii"
-            wb("-surface-resample", anat, sph, ref_sphere, "BARYCENTRIC", out)
-            wb("-set-structure", out, struct, "-surface-type", "ANATOMICAL")
+            msm_tools.anat_onto(ref_sphere, out, sph, anat, hemi)
 
             xo, to = load_surf(anat)
             xr, tr = load_surf(out)

@@ -71,7 +71,7 @@ import slam.spangy as spgy
 from spangy_determinance import determinant_band   # same folder as this script
 
 # --- Configuration -----------------------------------------------------------
-MESH_ROOT = '/envau/work/meca/users/dienye.h/Pymesh/mesh'
+MESH_ROOT = '/envau/work/meca/data/BaboFet_BIDS/derivatives/pymesh'
 DATA_ROOT = '/envau/work/meca/users/dienye.h/python_files/Babofet'
 OUT_SUBDIR = os.path.join('analysis', 'spangy_pymesh')
 POOLED_DIR = os.path.join(DATA_ROOT, 'analysis_pooled')
