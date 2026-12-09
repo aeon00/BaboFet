@@ -14,7 +14,7 @@
 set -euo pipefail
 
 # ----------------------------- CONFIG ----------------------------------------
-MESH_ROOT=/envau/work/meca/users/dienye.h/Pymesh/mesh
+MESH_ROOT='/envau/work/meca/data/BaboFet_BIDS/derivatives/pymesh'
 # e.g. sub-Aziza/ses-01/anat/sub-Aziza_ses-01_manualseg_extract_surf_hemi_left_wm.gii
 MESH_GLOB="$MESH_ROOT/sub-*/ses-*/anat/*_hemi_*_wm.gii"   # input surfaces
 LEFT_REGEX='_hemi_left_'                        # how the left hemisphere is named
