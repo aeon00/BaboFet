@@ -7,7 +7,7 @@
 # Surfaces whose QC did not pass are skipped, so the pair jumps over them
 # (e.g. Aziza L: ses-05 -> ses-07 while ses-06 is excluded).
 #
-#   bash run_msm_slurm.sh check    # environment check (FSL/msm, workbench, python)
+#   bash run_msm_slurm.sh check    # environment check (FSL/msm, MSM tools, python)
 #   bash run_msm_slurm.sh list     # build the pair list and show it
 #   bash run_msm_slurm.sh submit   # one SLURM array task per pair
 #   bash run_msm_slurm.sh summary  # after the jobs: table of registration QC
@@ -104,15 +104,16 @@ if [[ "$mode" == task ]]; then
         --inanat="$IN.anat.surf.gii"     --refanat="$REF.anat.surf.gii" \
         --conf="$CONF" --out="$OUT." --verbose
 
-    # ---- registration QC ----------------------------------------------------
+    # ---- registration QC (MSM tools, through msm_tools.py) --------------------
+    TOOLS=("$PYTHON" "$CODE_DIR/msm_tools.py")
     # areal distortion caused by the registration (registered vs original sphere)
-    wb_command -surface-distortion "$IN.sphere.surf.gii" "$OUT.sphere.reg.surf.gii" \
-        "$OUT.reg_distortion.func.gii"
+    "${TOOLS[@]}" distortion "$IN.sphere.surf.gii" "$OUT.sphere.reg.surf.gii" \
+        "$OUT.reg_distortion.func.gii" --hemi "$hemi"
     # input texture brought onto the reference mesh, before (rigid sphere) and after MSM
-    wb_command -metric-resample "$IN.$TEX.func.gii" "$IN.sphere.surf.gii" "$REF.sphere.surf.gii" \
-        BARYCENTRIC "$OUT.$TEX.on_ref.before.func.gii"
-    wb_command -metric-resample "$IN.$TEX.func.gii" "$OUT.sphere.reg.surf.gii" "$REF.sphere.surf.gii" \
-        BARYCENTRIC "$OUT.$TEX.on_ref.after.func.gii"
+    "${TOOLS[@]}" resample "$IN.$TEX.func.gii" "$IN.sphere.surf.gii" "$REF.sphere.surf.gii" \
+        "$OUT.$TEX.on_ref.before.func.gii" --hemi "$hemi"
+    "${TOOLS[@]}" resample "$IN.$TEX.func.gii" "$OUT.sphere.reg.surf.gii" "$REF.sphere.surf.gii" \
+        "$OUT.$TEX.on_ref.after.func.gii" --hemi "$hemi"
     "$PYTHON" - "$REF.$TEX.func.gii" "$OUT.$TEX.on_ref.before.func.gii" \
         "$OUT.$TEX.on_ref.after.func.gii" "$OUT.reg_distortion.func.gii" "$OUT.regqc.txt" <<'EOF'
 import sys

@@ -27,6 +27,10 @@ LOGDIR=$OUT_ROOT/logs
 # Modules, conda env (babofet) and FreeSurfer license are set up by env_setup.sh.
 # FreeSurfer module name: set FS_MODULE (from `module avail 2>&1 | grep -i free`).
 export FS_MODULE=${FS_MODULE:-freesurfer/7.4.1}
+# The prep stage always needs FreeSurfer. Set here, not inherited: a shell where
+# `export NEED_FREESURFER=0` was run (manual work, MSM jobs) would otherwise pass 0
+# on to the SLURM tasks, which then start without FreeSurfer (Missing command: mris_convert).
+export NEED_FREESURFER=1 NEED_MSM=0
 export CONDA_ENV=${CONDA_ENV:-babofet}
 export COMPUTE_DPFSTAR=1 DPF_ALPHA=500 DPF_ADAPTATION=volume_hull
 # -----------------------------------------------------------------------------

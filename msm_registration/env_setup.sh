@@ -10,6 +10,11 @@
 #   FS_LICENSE  path to your FreeSurfer license.txt (auto-detected if unset)
 #   CONDA_ENV   conda env with slam + nibabel (default: babofet)
 #   NEED_FREESURFER  1 for the prep stage (default), 0 for MSM-only jobs
+#   NEED_MSM    1 to also require the msm registration binary
+#
+# Tools used by the pipeline: FreeSurfer (inflation, sphere), slam (curvature,
+# DPF-star, SPANGY), MSM (msm, msmapplywarp, msmresamplemetric or msmresample,
+# estimate_metric_distortion). Workbench is no longer loaded or needed.
 # =============================================================================
 
 # Module and bashrc scripts often reference unset variables -> relax strict mode here.
@@ -18,7 +23,7 @@ _had_e=0; [[ $- == *e* ]] && _had_e=1; set +e
 
 module purge
 module load all
-module load FSL/6.0.6.2 workbench/1.5.0
+module load FSL/6.0.6.2
 
 if [ "${NEED_FREESURFER:-1}" = 1 ]; then
     if [ -n "${FS_MODULE:-}" ]; then
@@ -68,25 +73,32 @@ unset _had_u _had_e
 # ---- report what was found, fail early with a clear message -----------------
 _missing=0
 echo "[env] python -> $PYTHON"
-_tools="wb_command"
+# MSM helper tools (resampling, chaining, distortion) are needed at every stage
+_tools="msmapplywarp estimate_metric_distortion"
 [ "${NEED_FREESURFER:-1}" = 1 ] && _tools="$_tools mris_convert mris_smooth mris_inflate mris_sphere"
 [ "${NEED_MSM:-0}" = 1 ] && _tools="$_tools msm"
 for t in $_tools; do
     if p=$(command -v "$t"); then echo "[env] $t -> $p"
     else echo "[env] MISSING: $t" >&2; _missing=1; fi
 done
+# the resampling tool has two names depending on the MSM/FSL version
+if p=$(command -v msmresamplemetric || command -v msmresample); then echo "[env] resample -> $p"
+else echo "[env] MISSING: msmresamplemetric (or msmresample)" >&2; _missing=1; fi
 if [ "${NEED_FREESURFER:-1}" = 1 ]; then
     if [ -n "${FS_LICENSE:-}" ] && [ -f "$FS_LICENSE" ]; then echo "[env] FS_LICENSE -> $FS_LICENSE"
     else echo "[env] MISSING: FreeSurfer license (export FS_LICENSE=/path/to/license.txt)" >&2; _missing=1; fi
 fi
-if _err=$("$PYTHON" -c "import nibabel, slam.io, slam.differential_geometry" 2>&1); then
+_py="import nibabel, slam.io, slam.differential_geometry, slam.curvature"
+# the prep stage computes DPF-star with slam's own function, so it must exist
+[ "${NEED_FREESURFER:-1}" = 1 ] && _py="$_py; from slam.sulcal_depth import dpf_star"
+if _err=$("$PYTHON" -c "$_py" 2>&1); then
     echo "[env] python: nibabel + slam OK"
 else
     echo "[env] MISSING: nibabel/slam in $PYTHON" >&2
     echo "$_err" | tail -3 >&2
     _missing=1
 fi
-unset _err
+unset _err _py
 if [ $_missing = 1 ]; then
     echo "[env] Environment incomplete — see messages above." >&2
     return 1 2>/dev/null || exit 1
