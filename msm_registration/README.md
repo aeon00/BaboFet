@@ -95,7 +95,7 @@ python view_spangy_timelapse.py <file>.npz       # on your own machine
 All cluster jobs source **`env_setup.sh`**. It does, in this order (the order that works
 on the INT cluster):
 
-1. `module purge`, `module load all`, then `FSL/6.0.6.2` (for `msm`) and `workbench/1.5.0`.
+1. `module purge`, `module load all`, then `FSL/6.0.6.2` (for `msm` and its helper tools `msmapplywarp` and `msmresamplemetric`, called `msmresample` in this FSL build). Workbench is no longer loaded. `estimate_metric_distortion` is not in the cluster's FSL 6.0.6.2; `msm_tools.py` then computes the same areal distortion from vertex areas.
 2. FreeSurfer (`freesurfer/7.4.1` by default, override with `FS_MODULE`), only when
    `NEED_FREESURFER=1`, which is the default.
 3. FSL setup (`fsl.sh`), **before** conda. FSL ships its own `python3`, which would
@@ -117,8 +117,8 @@ on the INT cluster):
 Check the environment on the login node before submitting anything:
 
 ```bash
-bash run_prep_msm_slurm.sh check      # prep: FreeSurfer, Workbench, python
-bash run_msm_slurm.sh check           # registration: msm, Workbench, python
+bash run_prep_msm_slurm.sh check      # prep: FreeSurfer, MSM tools, python + slam dpf_star
+bash run_msm_slurm.sh check           # registration: msm, MSM tools, python
 $PYTHON msm_tools.py check            # the MSM tools the pipeline now uses instead of Workbench
 ```
 
@@ -128,9 +128,10 @@ other implementation); MSM registers (`msm`) and does every resampling, chaining
 distortion map (`msmapplywarp`, `msmresamplemetric`, `estimate_metric_distortion`, wrapped
 in `msm_tools.py`). The few file operations MSM does not do (sphere centre and radius,
 GIFTI structure tags, sign flip) are done with nibabel + numpy in `msm_tools.py`.
-Workbench is no longer called by: `prep_msm_surface.sh`, `chain_to_reference.sh`,
-`resample_to_ref.py`, `resample_spangy_bands.py`, `propagate_roi.py`,
-`compare_spangy_routes.py`.
+Workbench is no longer loaded (`env_setup.sh`) or called by: `prep_msm_surface.sh`,
+`run_msm_slurm.sh` (registration QC), `chain_to_reference.sh`, `resample_to_ref.py`,
+`resample_spangy_bands.py`, `propagate_roi.py`, `compare_spangy_routes.py`,
+`build_spangy_timelapse.py`. Not yet checked: `msm_reg_metrics.py`, `fix_failed_spheres.sh`.
 
 For manual work in a shell: `export NEED_FREESURFER=0; source env_setup.sh`, then use `$PYTHON`.
 
@@ -160,7 +161,7 @@ For each hemisphere surface, `prep_msm_surface.sh`:
    `.curv.func.gii`, `.principal_curv.func.gii`; and **DPF-star** with slam's own
    `slam.sulcal_depth.dpf_star` (alpha 500, `volume_hull`; it computes slam's curvature
    itself). No fallback implementation: the script stops if slam lacks `dpf_star`.
-6. Anatomy→sphere areal distortion with MSM's `estimate_metric_distortion`.
+6. Anatomy→sphere areal distortion: MSM's `estimate_metric_distortion` if installed, otherwise log2 of the ratio of normalised vertex areas, computed in `msm_tools.py`.
 7. Runs QC (`qc_msm_inputs.py`).
 
 **Why spheres:** MSM registers spheres, not folded surfaces. Every sphere has the same
@@ -270,7 +271,7 @@ number in the pair list (`cat -n pairlist_both.txt`).
 
 **Reading `summary`:** `after` should be clearly above `before`. Low `before` values
 (~0.5–0.6) are mostly orientation differences that the affine step corrects. A pair
-whose distortion is far above the others deserves a look in `wb_view`.
+whose distortion is far above the others deserves a look in the viewer hub.
 
 **First results (74 pairs per texture):**
 - mean `corr_after` 0.970 (sulc) / 0.956 (DPF-star);
@@ -319,7 +320,7 @@ MSM's `msmapplywarp` (no new MSM registration). One step, from session a to sess
   the sphere is now in b's space;
 - **backward** (for `REF=first`): `-original reg(a→b) -deformed sphere_a`.
 
-Each result is put back at radius 100. Chain distortion: `estimate_metric_distortion`.
+Each result is put back at radius 100. Chain distortion: same distortion measure (`msm_tools.py distortion`).
 Surfaces onto the reference mesh (`resample_to_ref.py`): `msmapplywarp ref_sphere -anat
 chained_sphere session_anat`.
 

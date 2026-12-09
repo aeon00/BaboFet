@@ -9,7 +9,9 @@ MSM tools used (they come with MSM / FSL; the check below says if one is missing
                                  resample an anatomical surface onto another mesh (-anat)
     msmresamplemetric            move a texture from one sphere onto another
       (older name: msmresample)  (-adap_bary = adaptive barycentric; no option = nearest vertex)
-    estimate_metric_distortion   areal distortion log2(area after / area before)
+    estimate_metric_distortion   areal distortion log2(area after / area before); not
+                                 shipped with every FSL build: when it is missing, the
+                                 same measure is computed here from vertex areas
 
 Not done by MSM, so done here:
     set-structure   GIFTI tags CORTEX_LEFT / CORTEX_RIGHT (+ surface type), as wb -set-structure
@@ -218,16 +220,27 @@ def resample(data, data_sphere, target_sphere, out=None, method="adap_bary", hem
 
 
 def distortion(before, after, out, hemi=None):
-    """Areal distortion log2(area after / area before) per vertex (estimate_metric_distortion).
-    When the two surfaces have different total areas (e.g. anatomy vs radius-100 sphere) the
-    total-area ratio is taken out, so 0 = no local stretching, as wb -surface-distortion."""
+    """Areal distortion log2(area after / area before) per vertex.
+    Uses MSM's estimate_metric_distortion when it is installed; otherwise computes it here
+    from the vertex areas (one third of each adjacent triangle), which is the same measure.
+    The total-area ratio is taken out (e.g. anatomy vs radius-100 sphere), so 0 = no local
+    stretching."""
+    xb, tb = surf_arrays(nib.load(before))
+    xa, ta = surf_arrays(nib.load(after))
+    if len(xb) != len(xa):
+        sys.exit(f"distortion: {before} and {after} have different vertex counts")
+    ab, aa = vertex_areas(xb, tb), vertex_areas(xa, ta)
+    if not shutil.which("estimate_metric_distortion"):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            d = np.log2((aa / aa.sum()) / (ab / ab.sum()))
+        d[~np.isfinite(d)] = 0.0
+        save_metric(d, out, hemi)
+        return d
     with tempfile.TemporaryDirectory() as t:
         base = f"{t}/dist"
         run([tool("estimate_metric_distortion"), before, after, base])
         d = metric_array(load(written(base, prefer="areal")))[:, 0]
-    xb, tb = surf_arrays(nib.load(before))
-    xa, ta = surf_arrays(nib.load(after))
-    offset = np.log2(vertex_areas(xa, ta).sum() / vertex_areas(xb, tb).sum())
+    offset = np.log2(aa.sum() / ab.sum())
     med = float(np.median(d[np.isfinite(d)]))
     if abs(offset) > 0.5 and abs(med - offset) < abs(med):        # not normalised by the tool
         d = d - offset
@@ -237,10 +250,12 @@ def distortion(before, after, out, hemi=None):
 
 def check():
     ok = True
-    for names in (("msmapplywarp",), RESAMPLE_TOOLS, ("estimate_metric_distortion",), ("msm",)):
+    for names in (("msmapplywarp",), RESAMPLE_TOOLS, ("msm",)):
         found = next((n for n in names if shutil.which(n)), None)
         print(f"  {' / '.join(names):<32} {found and shutil.which(found) or 'MISSING'}")
         ok &= found is not None
+    found = shutil.which("estimate_metric_distortion")
+    print(f"  {'estimate_metric_distortion':<32} {found or 'not installed (computed in python)'}")
     return ok
 
 

@@ -15,12 +15,12 @@
 #   <prefix>.principal_curv.func.gii  slam principal curvatures k1, k2
 #   <prefix>.dpfstar.func.gii     DPF-star, slam.sulcal_depth.dpf_star              -> alternative --indata / --refdata
 #   <prefix>.dpfstar.func.json    DPF-star parameters and scale factor lc
-#   <prefix>.sphere_distortion.func.gii   areal distortion anat -> sphere (QC, MSM estimate_metric_distortion)
+#   <prefix>.sphere_distortion.func.gii   areal distortion anat -> sphere (QC; MSM estimate_metric_distortion if installed)
 #   <prefix>.qc.txt               QC summary (flipped triangles, radius, ranges)
 #
 # Tools: FreeSurfer for inflation and the sphere (mris_convert, mris_smooth,
 # mris_inflate, mris_sphere; FS_LICENSE set), slam for curvature and DPF-star, MSM
-# (estimate_metric_distortion) for the distortion map. No Workbench: the small file
+# (estimate_metric_distortion, if installed) for the distortion map. No Workbench: the small file
 # operations (centre/radius of the sphere, GIFTI structure tags, sign flip) are done
 # by msm_tools.py with nibabel + numpy.
 # The input must be a closed, genus-0 triangle mesh (one hemisphere).
@@ -55,7 +55,7 @@ case "$HEMI" in
     *) echo "Hemisphere must be L or R (got '$HEMI')" >&2; exit 1 ;;
 esac
 
-for cmd in mris_convert mris_smooth mris_inflate mris_sphere estimate_metric_distortion "$PYTHON"; do
+for cmd in mris_convert mris_smooth mris_inflate mris_sphere "$PYTHON"; do
     command -v "$cmd" >/dev/null || { echo "Missing command: $cmd" >&2; exit 1; }
 done
 [[ -f "$IN" ]] || { echo "Input not found: $IN" >&2; exit 1; }
@@ -161,7 +161,7 @@ if [[ "$COMPUTE_DPFSTAR" == 1 ]]; then
 fi
 
 # ---- 9. Sphere distortion (MSM) ----------------------------------------------
-log "Computing areal distortion anat -> sphere (estimate_metric_distortion)"
+log "Computing areal distortion anat -> sphere"
 "${TOOLS[@]}" distortion "$OUT/$PREFIX.anat.surf.gii" "$OUT/$PREFIX.sphere.surf.gii" \
     "$OUT/$PREFIX.sphere_distortion.func.gii" --hemi "$HEMI"
 

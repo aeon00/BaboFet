@@ -74,13 +74,16 @@ unset _had_u _had_e
 _missing=0
 echo "[env] python -> $PYTHON"
 # MSM helper tools (resampling, chaining, distortion) are needed at every stage
-_tools="msmapplywarp estimate_metric_distortion"
+_tools="msmapplywarp"
 [ "${NEED_FREESURFER:-1}" = 1 ] && _tools="$_tools mris_convert mris_smooth mris_inflate mris_sphere"
 [ "${NEED_MSM:-0}" = 1 ] && _tools="$_tools msm"
 for t in $_tools; do
     if p=$(command -v "$t"); then echo "[env] $t -> $p"
     else echo "[env] MISSING: $t" >&2; _missing=1; fi
 done
+# optional: when absent, msm_tools.py computes the same areal distortion from vertex areas
+if p=$(command -v estimate_metric_distortion); then echo "[env] estimate_metric_distortion -> $p"
+else echo "[env] estimate_metric_distortion not installed (distortion computed in python)"; fi
 # the resampling tool has two names depending on the MSM/FSL version
 if p=$(command -v msmresamplemetric || command -v msmresample); then echo "[env] resample -> $p"
 else echo "[env] MISSING: msmresamplemetric (or msmresample)" >&2; _missing=1; fi
