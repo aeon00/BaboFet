@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 plot_band_power_per_subject.py — one figure per SPANGY band (B3, B4, B5, B6), with
-each of the four animals as its own coloured line against gestational age.
+each of the four subjects as its own coloured line against gestational age.
 
-Animal colours: Bibi purple, Borgne orange, Filoutte teal, Fabienne dark grey (chosen
+Subject colours: Bibi purple, Borgne orange, Filoutte teal, Fabienne dark grey (chosen
 apart from the band colours, so a line is never read as a band).
 
 Usage (cluster: `export NEED_FREESURFER=0; source env_setup.sh`, then $PYTHON):
@@ -43,6 +43,8 @@ def main():
     p.add_argument("--measure", choices=list(MEASURES), default="power")
     p.add_argument("--pool-hemis", action="store_true", help="mean of left and right per session")
     p.add_argument("--log", action="store_true")
+    p.add_argument("--exclude", nargs="*", default=[],
+                   help='leave out a subject or subject:hemisphere, e.g. "Filoutte:R"')
     p.add_argument("--out", default=f"{ga.POOLED}/figures_ga/per_subject")
     args = p.parse_args()
 
@@ -61,7 +63,7 @@ def main():
             sys.exit("--measure density needs --roi")
         df = pd.read_csv(args.csv)
         prefix, tag, where = whole_prefix, "", "whole hemisphere"
-    df = ga.add_ga(df)
+    df = ga.exclude_rows(ga.add_ga(df), args.exclude)
     os.makedirs(args.out, exist_ok=True)
 
     for b in args.bands:
@@ -72,24 +74,24 @@ def main():
         fig, panels = ga.hemi_panels(plt, args.pool_hemis)
         for key, title, ax in panels:
             d = ga.select_hemi(df, key)
-            for animal in ga.SUBJECTS:
-                da = d[d["animal"] == animal]
+            for subject in ga.SUBJECTS:
+                da = d[d["subject_name"] == subject]
                 if da.empty:
                     continue
                 # with --pool-hemis: one value per session, the mean of left and right
                 da = (da.groupby("ga_weeks", as_index=False)[col].mean()
                       .sort_values("ga_weeks"))
-                ax.plot(da["ga_weeks"], da[col], color=ga.SUBJECT_COLOURS[animal], lw=2,
-                        marker="o", ms=5, label=animal)
+                ax.plot(da["ga_weeks"], da[col], color=ga.SUBJECT_COLOURS[subject], lw=2,
+                        marker="o", ms=5, label=subject)
             ax.set_title(title, loc="left")
             ax.set_xlabel("gestational age (weeks)")
             if args.log:
                 ax.set_yscale("log")
         panels[0][2].set_ylabel(f"B{b} {ylabel}")
-        panels[0][2].legend(loc="upper left", title="Animal")
-        fig.suptitle(f"Band B{b} for each animal ({where})", x=0.01, ha="left",
+        panels[0][2].legend(loc="upper left", title="Subject")
+        fig.suptitle(f"Band B{b} for each subject ({where})", x=0.01, ha="left",
                      fontsize=14, fontweight="bold", color=ga.BAND_COLOURS[b])
-        fig.text(0.01, -0.02, "One line per animal, one point per session. "
+        fig.text(0.01, -0.02, "One line per subject, one point per session. "
                  + ("Left and right averaged per session. " if args.pool_hemis else "")
                  + "Missing points are sessions not acquired or not processed.",
                  ha="left", va="top", fontsize=9.5, color="#55534F")

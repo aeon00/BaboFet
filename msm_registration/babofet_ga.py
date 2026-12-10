@@ -4,7 +4,7 @@ babofet_ga.py — gestational age (GA) of every BaboFet session, added to the po
 SPANGY tables. Also holds the shared colours used by the band-power plots.
 
 GA comes from the acquisition sheet ("13w1d=92d"), in days; ga_weeks = ga_days / 7.
-Only the four animals below are kept; every other animal is dropped from the output.
+Only the four subjects below are kept; every other subject is dropped from the output.
 
     Bibi      ses-01..10, ses-08 not acquired
     Borgne    ses-01..10, ses-02 not acquired
@@ -28,6 +28,7 @@ New columns: ga_days, ga_weeks (inserted after the session column).
 import argparse
 import glob
 import os
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -69,23 +70,23 @@ def session_number(session):
 
 
 def add_ga(df, subject_col="subject", session_col="session", verbose=True):
-    """Keep the four animals, add ga_days and ga_weeks; drop sessions without a GA."""
+    """Keep the four subjects, add ga_days and ga_weeks; drop sessions without a GA."""
     df = df.copy()
-    df["animal"] = df[subject_col].map(short_name)
-    keep = df["animal"].isin(SUBJECTS)
-    dropped = sorted(set(df.loc[~keep, "animal"]))
+    df["subject_name"] = df[subject_col].map(short_name)
+    keep = df["subject_name"].isin(SUBJECTS)
+    dropped = sorted(set(df.loc[~keep, "subject_name"]))
     df = df[keep].copy()
     df["ga_days"] = [GA_DAYS[a].get(session_number(s)) for a, s in
-                     zip(df["animal"], df[session_col])]
+                     zip(df["subject_name"], df[session_col])]
     no_ga = df["ga_days"].isna()
     if verbose:
         if dropped:
-            print(f"  dropped animals (not in the GA table): {', '.join(dropped)}")
+            print(f"  dropped subjects (not in the GA table): {', '.join(dropped)}")
         if no_ga.any():
-            bad = df.loc[no_ga, ["animal", session_col]].drop_duplicates()
+            bad = df.loc[no_ga, ["subject_name", session_col]].drop_duplicates()
             print("  WARNING: rows for sessions marked as not acquired, dropped: "
                   + ", ".join(f"{a} {s}" for a, s in bad.itertuples(index=False)))
-        missing = sorted(set(SUBJECTS) - set(df["animal"]))
+        missing = sorted(set(SUBJECTS) - set(df["subject_name"]))
         if missing:
             print(f"  not in this table: {', '.join(missing)}")
     df = df[~no_ga].copy()
@@ -101,24 +102,37 @@ def hemi_column(df):
     return "hemisphere" if "hemisphere" in df else "hemi"
 
 
-def mean_curve(ga_weeks, values, width=1.0):
-    """Mean (and SD) of the values in GA bins of `width` weeks, centred on whole weeks.
-    Returns arrays x (mean GA of the points in the bin), mean, sd, n."""
-    ga = np.asarray(ga_weeks, float)
-    v = np.asarray(values, float)
-    ok = np.isfinite(ga) & np.isfinite(v)
-    ga, v = ga[ok], v[ok]
-    if not len(v):
-        return (np.array([]),) * 4
-    bins = np.round(ga / width) * width
-    xs, ms, sds, ns = [], [], [], []
-    for b in np.unique(bins):
-        sel = bins == b
-        xs.append(ga[sel].mean())
-        ms.append(v[sel].mean())
-        sds.append(v[sel].std(ddof=1) if sel.sum() > 1 else np.nan)
-        ns.append(int(sel.sum()))
-    return np.array(xs), np.array(ms), np.array(sds), np.array(ns)
+def mean_curve(df, col, step=0.1):
+    """Mean trajectory over subjects.
+
+    Each subject's own trajectory (one per subject and hemisphere) is joined linearly
+    between its sessions and read on a common grid of gestational ages (step in weeks).
+    The mean at each age is taken over the trajectories that cover it, so the curve
+    starts at the earliest session and ends at the latest one (where a single subject
+    contributes, the curve passes through its dot). SD where at least two overlap.
+    Returns a DataFrame: ga_weeks, mean, sd, n (number of trajectories averaged)."""
+    d = df[["ga_weeks", col] + [c for c in ("subject_name", hemi_column(df)) if c in df]]
+    d = d[np.isfinite(d["ga_weeks"]) & np.isfinite(d[col])]
+    if d.empty:
+        return pd.DataFrame(columns=["ga_weeks", "mean", "sd", "n"])
+    lo, hi = d["ga_weeks"].min(), d["ga_weeks"].max()
+    grid = np.unique(np.concatenate([np.arange(lo, hi, step), [hi], d["ga_weeks"].unique()]))
+    keys = [c for c in ("subject_name", hemi_column(df)) if c in d]
+    curves = []
+    for _, g in d.groupby(keys):
+        g = g.groupby("ga_weeks", as_index=False)[col].mean().sort_values("ga_weeks")
+        x, y = g["ga_weeks"].to_numpy(), g[col].to_numpy()
+        c = np.full(len(grid), np.nan)
+        inside = (grid >= x[0]) & (grid <= x[-1])
+        c[inside] = np.interp(grid[inside], x, y)
+        curves.append(c)
+    curves = np.vstack(curves)
+    n = np.isfinite(curves).sum(axis=0)
+    with warnings.catch_warnings():               # ages covered by one trajectory: no SD
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mean = np.nanmean(curves, axis=0)
+        sd = np.where(n >= 2, np.nanstd(curves, axis=0, ddof=1), np.nan)
+    return pd.DataFrame({"ga_weeks": grid, "mean": mean, "sd": sd, "n": n})
 
 
 # --------------------------------------------------------------------------- #
@@ -139,16 +153,52 @@ def plot_style():
     return plt
 
 
-def scatter_with_mean(ax, df, col, colour, label, bin_weeks=1.0):
-    """Every row as a dot, and the mean over the animals in each GA bin as a line,
-    with a light band of +/- 1 SD. Returns the mean-curve table."""
+CURVE_NOTES = {
+    "trajectories": "Line: mean of the subjects' trajectories (each joined between its sessions), "
+                    "from the first to the last session; shaded: ± 1 SD where two or more overlap.",
+    "smooth": "Line: Gaussian-weighted mean of all sessions (bandwidth 0.7 week); "
+              "shaded: weighted ± 1 SD.",
+}
+
+
+def smooth_curve(df, col, bandwidth=0.7, step=0.1):
+    """Gaussian-weighted mean of all points (bandwidth in weeks), from the first to the
+    last session. No steps where a subject's series starts or stops, but the ends are
+    pulled towards the neighbouring sessions instead of passing through the end dots."""
+    d = df[np.isfinite(df["ga_weeks"]) & np.isfinite(df[col])]
+    if d.empty:
+        return pd.DataFrame(columns=["ga_weeks", "mean", "sd", "n"])
+    x, y = d["ga_weeks"].to_numpy(), d[col].to_numpy()
+    grid = np.append(np.arange(x.min(), x.max(), step), x.max())
+    w = np.exp(-0.5 * ((grid[:, None] - x[None, :]) / bandwidth) ** 2)
+    m = (w * y).sum(1) / w.sum(1)
+    sd = np.sqrt((w * (y - m[:, None]) ** 2).sum(1) / w.sum(1))
+    return pd.DataFrame({"ga_weeks": grid, "mean": m, "sd": sd, "n": w.sum(1)})
+
+
+def scatter_with_mean(ax, df, col, colour, label, curve="trajectories"):
+    """Every row as a dot; the mean of the subjects' trajectories as a line from the first
+    to the last session, with a light band of +/- 1 SD. Returns the mean-curve table."""
     if col not in df or df[col].notna().sum() == 0:
         return None
     ax.scatter(df["ga_weeks"], df[col], s=22, color=colour, alpha=0.45, linewidths=0, zorder=2)
-    x, m, sd, n = mean_curve(df["ga_weeks"], df[col], bin_weeks)
-    ax.fill_between(x, m - sd, m + sd, color=colour, alpha=0.12, linewidth=0, zorder=1)
-    ax.plot(x, m, color=colour, lw=2.4, marker="o", ms=4.5, label=label, zorder=3)
-    return pd.DataFrame({"ga_weeks_mean": x, "mean": m, "sd": sd, "n": n})
+    c = smooth_curve(df, col) if curve == "smooth" else mean_curve(df, col)
+    ax.fill_between(c["ga_weeks"], c["mean"] - c["sd"], c["mean"] + c["sd"], color=colour,
+                    alpha=0.12, linewidth=0, zorder=1)
+    ax.plot(c["ga_weeks"], c["mean"], color=colour, lw=2.4, label=label, zorder=3)
+    return c
+
+
+def exclude_rows(df, specs):
+    """Drop SUBJECT or SUBJECT:HEMI pairs, e.g. ["Filoutte:R"]."""
+    for spec in specs or []:
+        name, _, hemi = spec.partition(":")
+        sel = df["subject_name"].str.lower() == name.replace("sub-", "").lower()
+        if hemi:
+            sel &= df[hemi_column(df)].str.upper() == hemi.upper()
+        print(f"  excluded {spec}: {int(sel.sum())} rows")
+        df = df[~sel]
+    return df
 
 
 def hemi_panels(plt, pool_hemis, ncols_extra=0, width=6.2, height=4.6):
@@ -172,7 +222,7 @@ def write_with_ga(path):
     out_df = add_ga(df)
     out = path[:-4] + "_GA.csv"
     out_df.to_csv(out, index=False)
-    print(f"  {len(out_df)} rows, {out_df['animal'].nunique()} animals -> {out}")
+    print(f"  {len(out_df)} rows, {out_df['subject_name'].nunique()} subjects -> {out}")
     return out
 
 
