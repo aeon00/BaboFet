@@ -691,7 +691,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 
 `babofet_ga.py` holds the gestational age (GA) of each session for Bibi, Borgne,
 Filoutte and Fabienne (from the acquisition sheet; Fabienne in whole weeks), and adds
-`ga_days` and `ga_weeks` to the pooled tables, keeping only those four animals:
+`ga_days` and `ga_weeks` to the pooled tables, keeping only those four subjects:
 
 ```bash
 $PYTHON babofet_ga.py --rois     # writes *_GA.csv next to each pooled table
@@ -703,9 +703,17 @@ B4 blue, B5 green, B6 red.
 
 | Script | Figure |
 |---|---|
-| `plot_band_power_vs_ga.py` | whole hemisphere: B3 to B6, every session as a dot, mean over animals per one-week GA bin as a line (± 1 SD) |
+| `plot_band_power_vs_ga.py` | whole hemisphere: B3 to B6, every session as a dot, mean over subjects per one-week GA bin as a line (± 1 SD) |
 | `plot_roi_band_power_vs_ga.py` | the same inside each painted region (one figure per region, plus a grid) |
-| `plot_band_power_per_subject.py` | one figure per band, one coloured line per animal; `--roi NAME` for a region |
+| `plot_band_power_per_subject.py` | one figure per band, one coloured line per subject; `--roi NAME` for a region |
 
 Common options: `--pool-hemis` (one panel for both hemispheres), `--log`, `--measure`
-(`power`, or `prop` / `rel` / `density` for shares and power per mm²).
+(`power`, or `prop` / `rel` / `density` for shares and power per mm²), `--exclude
+Filoutte:R` (leave out a subject, or one hemisphere of it).
+
+Mean curve (`--curve`): `trajectories` (default) averages the subjects' own series, each
+joined between its sessions, so the line runs from the first to the last dot; it steps
+where a subject's series starts or stops. `smooth` is a Gaussian-weighted mean of all
+sessions (bandwidth 0.7 week), without those steps. The region plot also reports any
+subject/hemisphere whose region area is far from the others or whose round-trip Dice is
+below 0.9, which usually means a painting problem.
