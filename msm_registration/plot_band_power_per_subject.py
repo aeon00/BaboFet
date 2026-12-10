@@ -91,9 +91,9 @@ def main():
         panels[0][2].legend(loc="upper left", title="Subject")
         fig.suptitle(f"Band B{b} for each subject ({where})", x=0.01, ha="left",
                      fontsize=14, fontweight="bold", color=ga.BAND_COLOURS[b])
-        fig.text(0.01, -0.02, "One line per subject, one point per session. "
+        fig.text(0.01, -0.02, ga.wrap("One line per subject, one point per session. "
                  + ("Left and right averaged per session. " if args.pool_hemis else "")
-                 + "Missing points are sessions not acquired or not processed.",
+                 + "Missing points are sessions not acquired or not processed.", fig),
                  ha="left", va="top", fontsize=9.5, color="#55534F")
         fig.tight_layout()
         out = f"{args.out}/{tag}band_B{b}_per_subject_{args.measure}.png"

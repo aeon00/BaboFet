@@ -72,9 +72,9 @@ def main():
     panels[0][2].legend(loc="upper left")
     fig.suptitle(f"SPANGY {'band power' if args.measure == 'power' else 'band share'} "
                  "against gestational age", x=0.01, ha="left", fontsize=14, fontweight="bold")
-    fig.text(0.01, -0.02, "Dots: one session of one subject. " + ga.CURVE_NOTES[args.curve]
+    fig.text(0.01, -0.02, ga.wrap("Dots: one session of one subject. " + ga.CURVE_NOTES[args.curve]
              + " Subjects: "
-             + ", ".join(sorted(df["subject_name"].unique())) + ".",
+             + ", ".join(sorted(df["subject_name"].unique())) + ".", fig),
              ha="left", va="top", fontsize=9.5, color="#55534F")
     fig.tight_layout()
     out = f"{args.out}/band_power_vs_ga_{args.measure}{'_pooled' if args.pool_hemis else ''}.png"

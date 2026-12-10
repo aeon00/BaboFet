@@ -102,37 +102,55 @@ def hemi_column(df):
     return "hemisphere" if "hemisphere" in df else "hemi"
 
 
-def mean_curve(df, col, step=0.1):
-    """Mean trajectory over subjects.
+def _end_slope(x, y, k=3):
+    """Slope of a straight-line fit through up to k points (0 if a single point)."""
+    if len(x) < 2:
+        return 0.0
+    return float(np.polyfit(x[:k], y[:k], 1)[0])
 
-    Each subject's own trajectory (one per subject and hemisphere) is joined linearly
-    between its sessions and read on a common grid of gestational ages (step in weeks).
-    The mean at each age is taken over the trajectories that cover it, so the curve
-    starts at the earliest session and ends at the latest one (where a single subject
-    contributes, the curve passes through its dot). SD where at least two overlap.
-    Returns a DataFrame: ga_weeks, mean, sd, n (number of trajectories averaged)."""
-    d = df[["ga_weeks", col] + [c for c in ("subject_name", hemi_column(df)) if c in df]]
+
+def mean_curve(df, col, step=0.1, extend=True):
+    """Mean trajectory over subjects, from the earliest to the latest session.
+
+    Each subject's series (one per subject and hemisphere) is joined linearly between its
+    sessions and read on a common grid of gestational ages (step in weeks). With extend
+    (default), a series that starts later or stops earlier than the others is continued
+    to the ends of the grid along a straight line fitted to its first / last three
+    sessions (at most about a week here), never below 0. Every subject then contributes
+    at every age, so the mean does not jump where one subject's series ends, and the
+    line still reaches the first and last ages. Without extend, the mean at each age
+    uses only the subjects that cover it.
+    Returns a DataFrame: ga_weeks, mean, sd, n (series averaged), n_measured (series
+    with real data at that age, i.e. not extended)."""
+    keys = [c for c in ("subject_name", hemi_column(df)) if c in df]
+    d = df[["ga_weeks", col] + keys]
     d = d[np.isfinite(d["ga_weeks"]) & np.isfinite(d[col])]
     if d.empty:
-        return pd.DataFrame(columns=["ga_weeks", "mean", "sd", "n"])
+        return pd.DataFrame(columns=["ga_weeks", "mean", "sd", "n", "n_measured"])
     lo, hi = d["ga_weeks"].min(), d["ga_weeks"].max()
     grid = np.unique(np.concatenate([np.arange(lo, hi, step), [hi], d["ga_weeks"].unique()]))
-    keys = [c for c in ("subject_name", hemi_column(df)) if c in d]
-    curves = []
+    curves, measured = [], []
     for _, g in d.groupby(keys):
         g = g.groupby("ga_weeks", as_index=False)[col].mean().sort_values("ga_weeks")
         x, y = g["ga_weeks"].to_numpy(), g[col].to_numpy()
         c = np.full(len(grid), np.nan)
         inside = (grid >= x[0]) & (grid <= x[-1])
         c[inside] = np.interp(grid[inside], x, y)
+        measured.append(inside)
+        if extend:
+            before, after = grid < x[0], grid > x[-1]
+            c[before] = y[0] + _end_slope(x, y) * (grid[before] - x[0])
+            c[after] = y[-1] + _end_slope(x[::-1], y[::-1]) * (grid[after] - x[-1])
+            c[before | after] = np.maximum(c[before | after], 0.0)
         curves.append(c)
     curves = np.vstack(curves)
     n = np.isfinite(curves).sum(axis=0)
-    with warnings.catch_warnings():               # ages covered by one trajectory: no SD
+    with warnings.catch_warnings():               # ages covered by one series: no SD
         warnings.simplefilter("ignore", RuntimeWarning)
         mean = np.nanmean(curves, axis=0)
         sd = np.where(n >= 2, np.nanstd(curves, axis=0, ddof=1), np.nan)
-    return pd.DataFrame({"ga_weeks": grid, "mean": mean, "sd": sd, "n": n})
+    return pd.DataFrame({"ga_weeks": grid, "mean": mean, "sd": sd, "n": n,
+                         "n_measured": np.vstack(measured).sum(axis=0)})
 
 
 # --------------------------------------------------------------------------- #
@@ -153,9 +171,19 @@ def plot_style():
     return plt
 
 
+def wrap(text, fig=None, width=150):
+    """Caption text broken into lines, so it never runs past the figure
+    (about 14 characters of 9.5 pt text per inch of figure width)."""
+    import textwrap
+    if fig is not None:
+        width = max(60, int(fig.get_figwidth() * 14))
+    return textwrap.fill(text, width)
+
+
 CURVE_NOTES = {
-    "trajectories": "Line: mean of the subjects' trajectories (each joined between its sessions), "
-                    "from the first to the last session; shaded: ± 1 SD where two or more overlap.",
+    "trajectories": "Line: mean of the subjects' trajectories (each joined between its sessions; "
+                    "a series that starts later or ends earlier is continued along its nearest three sessions), "
+                    "from the first to the last session; shaded: ± 1 SD.",
     "smooth": "Line: Gaussian-weighted mean of all sessions (bandwidth 0.7 week); "
               "shaded: weighted ± 1 SD.",
 }

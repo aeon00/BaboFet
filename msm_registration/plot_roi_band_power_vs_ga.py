@@ -130,7 +130,7 @@ def main():
         panels[0][2].legend(loc="upper left")
         fig.suptitle(f"{r}: SPANGY band power against gestational age", x=0.01, ha="left",
                      fontsize=14, fontweight="bold")
-        fig.text(0.01, -0.02, note, ha="left", va="top", fontsize=9.5, color="#55534F")
+        fig.text(0.01, -0.02, ga.wrap(note, fig), ha="left", va="top", fontsize=9.5, color="#55534F")
         fig.tight_layout()
         out = f"{args.out}/roi_{r}_band_power_vs_ga_{args.measure}.png"
         fig.savefig(out, dpi=180, bbox_inches="tight")
