@@ -590,7 +590,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `spangy_on_ref/<texture>/` | 5 (compare) / 6 (`--save-gii`) | resampled textures (and surfaces) as GIFTI |
 | `spangy_route_comparison/<texture>/` | 5 (compare) | route comparison tables |
 | `route_viewer/<ROUTE>/` | 5 (viewer) | inflated surfaces + textures per route, for the viewer hub |
-| `roi_viewer/<sub>/onref_<tex>/` | 5 (viewer) | `collect_roi_viewer.py --onref`: `white/hemi-<H>/`, `inflated/hemi-<H>/`, and per region `<ROI>/dom_band/` and `<ROI>/det_band/` (each with the `roi_used_*` files), all on the reference mesh; every name carries `_onref<nn>` (e.g. `_onref10`), and the inflated files are named `.refinflated` because they are the reference session's own inflated surface |
+| `roi_viewer/<sub>/<view>_<tex>/hemi-<H>/` | 5 (viewer) | `collect_roi_viewer.py`; `<view>` is `native` (original meshes, regions from `propagate_roi.py`) or `onref` (reference mesh). Per hemisphere: `white/`, `inflated/`, and per region `<ROI>/dom_band/` and `<ROI>/det_band/`, each with its `roi_used_*` files. On the reference mesh every name carries `_onref<nn>` and the inflated files are the reference session's own (`.refinflated`). In the hub: mesh directory `.../hemi-L/white`, texture directory `.../hemi-L/<ROI>/dom_band` |
 | `logs/` | 5 | SPANGY job logs (`spangy_pymesh_<job>_<task>.out/.err`) |
 
 ---
@@ -618,7 +618,7 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | `resample_to_ref.py` | login | Step 5B: surfaces onto the reference mesh + QC |
 | `recompute_det_band.py` | login | rewrite determinant-band maps and CSV columns from the saved per-band values |
 | `spangy_determinance.py` | imported | determinant band from the per-band synthesis (also `local_determinance_map`, same signature as slam's dominance function) |
-| `collect_roi_viewer.py` | login / local | one animal: original meshes, SPANGY band maps and the regions carried by `propagate_roi.py`, named for the viewer hub; `--onref`: every session on the reference mesh with the bands from `resample_spangy_bands.py` and the painted region as is |
+| `collect_roi_viewer.py` | login / local | one subject, both views by default (`--view native|onref|both`): meshes, SPANGY band maps and regions sorted by hemisphere, mesh type, region and band for the viewer hub; `--clean` first removes that subject's earlier viewer folders |
 | `resample_spangy_bands.py` | login | Step 5A: per-band SPANGY values onto the reference mesh, dominant band recomputed there |
 | `spangy_babofet_pymesh.py` | SLURM | Step 5: SPANGY (`--onref`, `--reg-texture`, `--list`, `--merge`, `--force`) |
 | `run_spangy_pymesh.sh` | SLURM | Step 5 job array (pass options via `SPANGY_ARGS`) |

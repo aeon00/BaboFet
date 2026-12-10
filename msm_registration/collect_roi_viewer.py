@@ -1,52 +1,49 @@
 #!/usr/bin/env python3
 """
-collect_roi_viewer.py — gather, for one animal, everything the viewer hub needs to
-show each painted region on every session's ORIGINAL mesh with SPANGY's own
-dominant band: the mesh, the band map and the region, named so the hub pairs
-them automatically. Run after propagate_roi.py.
+collect_roi_viewer.py — gather, for one subject, everything the viewer hub needs to show
+each painted region with the SPANGY bands, sorted into folders the hub can open directly:
+one folder per hemisphere, inside it one for the white meshes, one for the inflated
+meshes, and per region one for the dominant band and one for the determinant band.
 
-The hub's ROI dropdown, set to "Auto", picks the file named roi_used_* that matches
-the mesh's subject, session and hemisphere; the texture dropdown, set to "Auto"
-with the filter "dom_band", picks the band map the same way.
+Two views (both by default):
+  native   every session's ORIGINAL mesh, SPANGY's own band maps, and the region carried
+           onto that mesh by propagate_roi.py (registrations chosen with --texture)
+  onref    every session on the animal's REFERENCE mesh: the session's own shape resampled
+           (resample_to_ref.py), the bands recomputed there (resample_spangy_bands.py), and
+           the painting itself (drawn on the reference mesh, so it fits every session)
+
+Output (<BASE>/roi_viewer/<sub>/):
+    native_<texture>/
+        hemi-L/                                      (and hemi-R/, same layout)
+            white/      <sub>_<ses>_hemi-L.white.surf.gii         original mesh
+            inflated/   <sub>_<ses>_hemi-L.inflated.surf.gii      its inflated surface
+            <ROI>/dom_band/
+                        <sub>_<ses>_hemi-L.dom_band.gii           dominant band (slam)
+                        roi_used_<sub>_<ses>_hemi-L_<ROI>.gii     region on that mesh
+            <ROI>/det_band/
+                        <sub>_<ses>_hemi-L.det_band.gii           determinant band
+                        roi_used_<sub>_<ses>_hemi-L_<ROI>.gii     same region
+    onref_<texture>/
+        hemi-L/                                      (and hemi-R/)
+            white/      <sub>_<ses>_hemi-L_onref<nn>.white.surf.gii        resampled shape
+            inflated/   <sub>_<ses>_hemi-L_onref<nn>.refinflated.surf.gii  the REFERENCE
+                                                     session's inflated surface (same for all)
+            <ROI>/dom_band/  <...>_onref<nn>.dom_band.gii + roi_used_<...>_onref<nn>_<ROI>.gii
+            <ROI>/det_band/  <...>_onref<nn>.det_band.gii + roi_used_<...>_onref<nn>_<ROI>.gii
+    (onref<nn>: on the reference mesh of session <nn>, e.g. onref10)
+
+In the hub, for one hemisphere:
+    mesh directory     <view>/hemi-L/white      (or <view>/hemi-L/inflated)
+    texture directory  <view>/hemi-L/<ROI>/dom_band   (or det_band)
+    texture and ROI on "Auto"
 
 Usage (cluster or local, python with nibabel):
-    python collect_roi_viewer.py --sub sub-Bibi                       # all regions found
-    python collect_roi_viewer.py --sub sub-Bibi --rois AS STS --inflated
-    python collect_roi_viewer.py --sub sub-Bibi --link                # symlinks, no copies
-    python collect_roi_viewer.py --sub sub-Bibi --onref --texture dpfstar --inflated
-        # REFERENCE-MESH version: every session's surface on the reference mesh, the bands
-        # from resample_spangy_bands.py, and your painted region itself (it was drawn on
-        # the reference mesh, so it fits every session unchanged; no propagate_roi.py needed).
-        # Meshes split into white/ and inflated/, each by hemisphere; dominant and
-        # determinant bands in separate folders, each with the region files.
-
-Output:
-    <BASE>/roi_viewer/<sub>/meshes/
-        <sub>_<ses>_hemi-<H>.white.surf.gii        original mesh (as registered)
-        <sub>_<ses>_hemi-<H>.inflated.surf.gii     with --inflated
-    <BASE>/roi_viewer/<sub>/<ROI>/
-        <sub>_<ses>_hemi-<H>.dom_band.gii          slam's own dominant band (original mesh)
-        <sub>_<ses>_hemi-<H>.det_band.gii          determinant band, when available
-        roi_used_<sub>_<ses>_hemi-<H>_<ROI>.gii    the region carried onto that mesh
-
-In the hub: mesh directory = roi_viewer/<sub>/meshes, texture directory =
-roi_viewer/<sub>/<ROI>, texture filter "dom_band", texture and ROI on "Auto".
-
-With --onref, under roi_viewer/<sub>/onref_<texture>/:
-(onref<nn> in every name = on the reference mesh of session <nn>, e.g. onref10)
-    white/hemi-L/, white/hemi-R/
-        <sub>_<ses>_hemi-<H>_onref<nn>.white.surf.gii        session's own shape, resampled
-    inflated/hemi-L/, inflated/hemi-R/                       (--inflated)
-        <sub>_<ses>_hemi-<H>_onref<nn>.refinflated.surf.gii  the REFERENCE session's inflated
-                                                             surface (same for every session)
-    <ROI>/dom_band/
-        <sub>_<ses>_hemi-<H>_onref<nn>.dom_band.gii          dom_band_from_bands
-        roi_used_<sub>_<ses>_hemi-<H>_onref<nn>_<ROI>.gii    your painting, copied per session
-    <ROI>/det_band/
-        <sub>_<ses>_hemi-<H>_onref<nn>.det_band.gii          det_band_from_bands
-        roi_used_<sub>_<ses>_hemi-<H>_onref<nn>_<ROI>.gii    same painting
-In the hub: mesh directory = white/hemi-L (or inflated/hemi-L, or hemi-R), texture directory
-= <ROI>/dom_band or <ROI>/det_band, texture and ROI on "Auto".
+    python collect_roi_viewer.py --sub sub-Bibi --texture dpfstar           # both views
+    python collect_roi_viewer.py --sub sub-Bibi --texture dpfstar --view onref
+    python collect_roi_viewer.py --sub sub-Bibi --rois AS STS --no-inflated
+    python collect_roi_viewer.py --sub sub-Bibi --clean     # first remove this subject's
+                                                            # viewer folders (old layouts too)
+    python collect_roi_viewer.py --sub sub-Bibi --link      # symlinks instead of copies
 """
 import argparse
 import glob
@@ -68,6 +65,7 @@ def n_vertices(path):
 
 
 def put(src, dst, link):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.lexists(dst):
         os.remove(dst)
     if link:
@@ -76,96 +74,107 @@ def put(src, dst, link):
         shutil.copy2(src, dst)
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--sub", required=True)
-    p.add_argument("--rois", nargs="*", default=None,
-                   help="region names (default: every folder in <sub>/rois/)")
-    p.add_argument("--texture", default="dpfstar",
-                   help="registrations used by propagate_roi.py (folder native_<texture>)")
-    p.add_argument("--inflated", action="store_true", help="also copy inflated surfaces")
-    p.add_argument("--link", action="store_true", help="symlinks instead of copies")
-    p.add_argument("--onref", action="store_true",
-                   help="reference-mesh version (bands from resample_spangy_bands.py)")
-    args = p.parse_args()
-    if args.onref:
-        return collect_onref(args)
-    sub = args.sub
-    inputs = f"{BASE}/msm_inputs/{sub}"
-    spangy = f"{BASE}/{sub}/analysis/spangy_pymesh/textures"
-    rois = args.rois or sorted(os.path.basename(d) for d in glob.glob(f"{BASE}/{sub}/rois/*")
-                               if os.path.isdir(d))
-    out = f"{BASE}/roi_viewer/{sub}"
-    mesh_dir = f"{out}/meshes"
-    os.makedirs(mesh_dir, exist_ok=True)
-
-    # ---- meshes: every prepared session, both hemispheres ----------------------
-    meshes = {}
-    for anat in sorted(glob.glob(f"{inputs}/ses-*/{sub}_ses-*_hemi-*.anat.surf.gii")):
-        label = os.path.basename(anat).replace(".anat.surf.gii", "")
-        meshes[label] = n_vertices(anat)
-        put(anat, f"{mesh_dir}/{label}.white.surf.gii", args.link)
-        infl = anat.replace(".anat.surf.gii", ".inflated.surf.gii")
-        if args.inflated and os.path.isfile(infl):
-            put(infl, f"{mesh_dir}/{label}.inflated.surf.gii", args.link)
-    print(f"{sub}: {len(meshes)} meshes -> {mesh_dir}")
-    if not meshes:
-        print(f"  no meshes under {inputs}")
-        return
-
-    # ---- per region: band maps + the region on each original mesh ---------------
-    for roi in rois:
-        rdir = f"{out}/{roi}"
-        os.makedirs(rdir, exist_ok=True)
-        native = f"{BASE}/{sub}/rois/{roi}/native_{args.texture}"
-        done, notes = 0, []
-        for label, nv in meshes.items():
-            roi_file = f"{native}/{label}_{roi}.label.func.gii"
-            band = f"{spangy}/spangy_dom_band_{label}.gii"
-            det = f"{spangy}/spangy_det_band_{label}.gii"
-            if not os.path.isfile(roi_file):
-                notes.append(f"{label}: no region file (run propagate_roi.py --name {roi})")
-                continue
-            if not os.path.isfile(band):
-                notes.append(f"{label}: no SPANGY dominant band")
-                continue
-            sizes = {"region": n_vertices(roi_file), "dominant band": n_vertices(band)}
-            bad = {k: v for k, v in sizes.items() if v != nv}
-            if bad:
-                notes.append(f"{label}: vertex counts differ from the mesh ({nv}): {bad} -> skipped")
-                continue
-            put(band, f"{rdir}/{label}.dom_band.gii", args.link)
-            if os.path.isfile(det) and n_vertices(det) == nv:
-                put(det, f"{rdir}/{label}.det_band.gii", args.link)
-            put(roi_file, f"{rdir}/roi_used_{label}_{roi}.gii", args.link)
-            done += 1
-        print(f"  {roi:<10} {done} sessions -> {rdir}")
-        for n in notes:
-            print(f"      {n}")
-
-    print(f"\nIn the hub: mesh directory {mesh_dir}\n"
-          f"            texture directory {out}/<ROI>, filter 'dom_band', texture and ROI on Auto")
-
-
 def onref_tag(ref):
     """'ses-10' -> 'onref10'. Written without 'ses-' on purpose: the hub reads the session
     from the first ses-<nn> in a file name, and a second one could pair the wrong files."""
     return "onref" + ref.split("-", 1)[1]
 
 
-def collect_onref(args):
-    """Reference-mesh version: surfaces_on_ref + spangy_on_ref + the painted region."""
+def find_rois(sub, wanted):
+    if wanted:
+        return wanted
+    return sorted(os.path.basename(d) for d in glob.glob(f"{BASE}/{sub}/rois/*") if os.path.isdir(d))
+
+
+def report(title, counts, notes):
+    print(title)
+    for line in counts:
+        print(f"  {line}")
+    for n in notes:
+        print(f"      {n}")
+
+
+# --------------------------------------------------------------------------- #
+# cleaning
+# --------------------------------------------------------------------------- #
+def clean(sub, rois, views, tex):
+    """Remove the folders this script writes for this subject (current and older layouts)."""
+    root = f"{BASE}/roi_viewer/{sub}"
+    targets = [f"{root}/{v}_{tex}" for v in views]
+    targets += [f"{root}/meshes"] + [f"{root}/{r}" for r in rois]      # first layout
+    for t in targets:
+        if os.path.isdir(t) and os.path.realpath(t).startswith(os.path.realpath(root) + os.sep):
+            shutil.rmtree(t)
+            print(f"  removed {t}")
+
+
+# --------------------------------------------------------------------------- #
+# native view: original meshes
+# --------------------------------------------------------------------------- #
+def collect_native(args, rois):
     sub, tex = args.sub, args.texture
-    rois = args.rois or sorted(os.path.basename(d) for d in glob.glob(f"{BASE}/{sub}/rois/*")
-                               if os.path.isdir(d))
+    inputs = f"{BASE}/msm_inputs/{sub}"
+    spangy = f"{BASE}/{sub}/analysis/spangy_pymesh/textures"
+    out = f"{BASE}/roi_viewer/{sub}/native_{tex}"
+
+    meshes = {}                                         # label -> (hemi, n_vertices)
+    n_white = {"L": 0, "R": 0}; n_infl = {"L": 0, "R": 0}
+    for anat in sorted(glob.glob(f"{inputs}/ses-*/{sub}_ses-*_hemi-*.anat.surf.gii")):
+        label = os.path.basename(anat).replace(".anat.surf.gii", "")
+        hemi = label[-1]
+        meshes[label] = (hemi, n_vertices(anat))
+        put(anat, f"{out}/hemi-{hemi}/white/{label}.white.surf.gii", args.link)
+        n_white[hemi] += 1
+        infl = anat.replace(".anat.surf.gii", ".inflated.surf.gii")
+        if args.inflated and os.path.isfile(infl):
+            put(infl, f"{out}/hemi-{hemi}/inflated/{label}.inflated.surf.gii", args.link)
+            n_infl[hemi] += 1
+    if not meshes:
+        print(f"native: no meshes under {inputs}")
+        return
+    counts = [f"hemi-{h}: {n_white[h]} white, {n_infl[h]} inflated meshes" for h in "LR"]
+
+    notes = []
+    for roi in rois:
+        native = f"{BASE}/{sub}/rois/{roi}/native_{tex}"
+        done = {"dom_band": 0, "det_band": 0}
+        for label, (hemi, nv) in meshes.items():
+            region = f"{native}/{label}_{roi}.label.func.gii"
+            if not os.path.isfile(region):
+                notes.append(f"{roi} {label}: no region file (run propagate_roi.py --name {roi} "
+                             f"--texture {tex})")
+                continue
+            if n_vertices(region) != nv:
+                notes.append(f"{roi} {label}: region has {n_vertices(region)} vertices, mesh {nv}")
+                continue
+            for kind in done:
+                band = f"{spangy}/spangy_{kind}_{label}.gii"
+                if not os.path.isfile(band):
+                    notes.append(f"{roi} {label}: no {kind} map (run spangy_babofet_pymesh.py)")
+                    continue
+                if n_vertices(band) != nv:
+                    notes.append(f"{roi} {label}: {kind} has {n_vertices(band)} vertices, mesh {nv}")
+                    continue
+                kdir = f"{out}/hemi-{hemi}/{roi}/{kind}"
+                put(band, f"{kdir}/{label}.{kind}.gii", args.link)
+                put(region, f"{kdir}/roi_used_{label}_{roi}.gii", args.link)
+                done[kind] += 1
+        counts.append(f"{roi:<10} dominant band {done['dom_band']}, determinant band "
+                      f"{done['det_band']} sessions")
+    report(f"native ({sub}, regions carried with {tex}) -> {out}", counts, notes)
+
+
+# --------------------------------------------------------------------------- #
+# onref view: reference mesh
+# --------------------------------------------------------------------------- #
+def collect_onref(args, rois):
+    sub, tex = args.sub, args.texture
     out = f"{BASE}/roi_viewer/{sub}/onref_{tex}"
 
-    # ---- meshes: white/hemi-<H>/ and inflated/hemi-<H>/ -------------------------------
-    sessions = {}                                   # label -> (hemi, ref, n_vertices)
-    n_infl = 0
+    sessions = {}                                       # label -> (hemi, ref, n_vertices)
+    n_white = {"L": 0, "R": 0}; n_infl = {"L": 0, "R": 0}
     for hdir in sorted(glob.glob(f"{BASE}/surfaces_on_ref/{tex}/{sub}/hemi-*")):
         hemi = hdir[-1]
-        wdir, idir = f"{out}/white/hemi-{hemi}", f"{out}/inflated/hemi-{hemi}"
         for surf in sorted(glob.glob(f"{hdir}/{sub}_ses-*_hemi-{hemi}_on_ses-*.anat.surf.gii")):
             name = os.path.basename(surf)
             label = name.split("_on_")[0]
@@ -173,58 +182,91 @@ def collect_onref(args):
             nv = n_vertices(surf)
             sessions[label] = (hemi, ref, nv)
             tag = onref_tag(ref)
-            os.makedirs(wdir, exist_ok=True)
-            put(surf, f"{wdir}/{label}_{tag}.white.surf.gii", args.link)
+            put(surf, f"{out}/hemi-{hemi}/white/{label}_{tag}.white.surf.gii", args.link)
+            n_white[hemi] += 1
             if args.inflated:
                 infl = f"{BASE}/msm_inputs/{sub}/{ref}/{sub}_{ref}_hemi-{hemi}.inflated.surf.gii"
                 if os.path.isfile(infl) and n_vertices(infl) == nv:
-                    os.makedirs(idir, exist_ok=True)
-                    put(infl, f"{idir}/{label}_{tag}.refinflated.surf.gii", args.link)
-                    n_infl += 1
-    print(f"{sub} ({tex}, reference mesh): {len(sessions)} session surfaces -> {out}/white/hemi-*"
-          + (f", {n_infl} inflated -> {out}/inflated/hemi-*" if args.inflated else ""))
+                    put(infl, f"{out}/hemi-{hemi}/inflated/{label}_{tag}.refinflated.surf.gii",
+                        args.link)
+                    n_infl[hemi] += 1
     if not sessions:
-        print(f"  none under {BASE}/surfaces_on_ref/{tex}/{sub}/ "
+        print(f"onref: no surfaces under {BASE}/surfaces_on_ref/{tex}/{sub}/ "
               f"(run resample_to_ref.py --texture {tex} --sub {sub})")
         return
+    counts = [f"hemi-{h}: {n_white[h]} white, {n_infl[h]} inflated meshes" for h in "LR"]
 
-    # ---- per region: <ROI>/dom_band/ and <ROI>/det_band/, each with the painting -------
     kinds = {"dom_band": "dom_band_from_bands", "det_band": "det_band_from_bands"}
+    notes = []
     for roi in rois:
-        counts, notes = {k: 0 for k in kinds}, []
+        done = {k: 0 for k in kinds}
         for label, (hemi, ref, nv) in sessions.items():
             paint = f"{BASE}/{sub}/rois/{roi}/{sub}_hemi-{hemi}_{roi}.gii"
             if not os.path.isfile(paint):
-                notes.append(f"{label}: no painting at {paint}")
+                notes.append(f"{roi} {label}: no painting at {paint}")
                 continue
             if n_vertices(paint) != nv:
-                notes.append(f"{label}: painting has {n_vertices(paint)} vertices, "
-                             f"reference mesh {nv} -> skipped")
+                notes.append(f"{roi} {label}: painting has {n_vertices(paint)} vertices, "
+                             f"reference mesh {nv}")
                 continue
             on = f"{BASE}/spangy_on_ref/{tex}/{sub}/hemi-{hemi}/{label}_on_{ref}"
+            tag = onref_tag(ref)
             for kind, suffix in kinds.items():
                 src = f"{on}.{suffix}.func.gii"
                 if not os.path.isfile(src):
-                    notes.append(f"{label}: no {suffix} (run resample_spangy_bands.py "
+                    notes.append(f"{roi} {label}: no {suffix} (run resample_spangy_bands.py "
                                  f"--texture {tex} --sub {sub})")
                     continue
                 if n_vertices(src) != nv:
-                    notes.append(f"{label}: {suffix} has {n_vertices(src)} vertices, "
-                                 f"reference mesh {nv} -> skipped")
+                    notes.append(f"{roi} {label}: {suffix} has {n_vertices(src)} vertices, "
+                                 f"reference mesh {nv}")
                     continue
-                kdir = f"{out}/{roi}/{kind}"
-                os.makedirs(kdir, exist_ok=True)
-                tag = onref_tag(ref)
+                kdir = f"{out}/hemi-{hemi}/{roi}/{kind}"
                 put(src, f"{kdir}/{label}_{tag}.{kind}.gii", args.link)
                 put(paint, f"{kdir}/roi_used_{label}_{tag}_{roi}.gii", args.link)
-                counts[kind] += 1
-        print(f"  {roi:<10} dominant {counts['dom_band']} / determinant {counts['det_band']} "
-              f"sessions -> {out}/{roi}/{{dom_band,det_band}}")
-        for n in notes:
-            print(f"      {n}")
+                done[kind] += 1
+        counts.append(f"{roi:<10} dominant band {done['dom_band']}, determinant band "
+                      f"{done['det_band']} sessions")
+    report(f"onref ({sub}, {tex} registrations) -> {out}", counts, notes)
 
-    print(f"\nIn the hub: mesh directory   {out}/white/hemi-L  (or inflated/, or hemi-R)\n"
-          f"            texture directory {out}/<ROI>/dom_band  (or det_band), texture and ROI on Auto")
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    p.add_argument("--sub", required=True)
+    p.add_argument("--rois", nargs="*", default=None,
+                   help="region names (default: every folder in <sub>/rois/)")
+    p.add_argument("--texture", default="dpfstar",
+                   help="registrations used (sulc | dpfstar): native_<texture>, onref_<texture>")
+    p.add_argument("--view", choices=["native", "onref", "both"], default="both")
+    p.add_argument("--onref", action="store_true", help="same as --view onref (older option)")
+    p.add_argument("--no-inflated", dest="inflated", action="store_false",
+                   help="leave out the inflated surfaces")
+    p.add_argument("--inflated", dest="inflated", action="store_true",
+                   help="include inflated surfaces (default; kept for older commands)")
+    p.add_argument("--link", action="store_true", help="symlinks instead of copies")
+    p.add_argument("--clean", action="store_true",
+                   help="first remove this subject's viewer folders written by this script "
+                        "(this texture's views, and the older meshes/ and <ROI>/ folders)")
+    p.set_defaults(inflated=True)
+    args = p.parse_args()
+    if args.onref:
+        args.view = "onref"
+    views = ["native", "onref"] if args.view == "both" else [args.view]
+    rois = find_rois(args.sub, args.rois)
+    if not rois:
+        print(f"no regions under {BASE}/{args.sub}/rois/")
+    if args.clean:
+        clean(args.sub, rois, views, args.texture)
+    if "native" in views:
+        collect_native(args, rois)
+    if "onref" in views:
+        collect_onref(args, rois)
+
+    print("\nIn the hub (per hemisphere):\n"
+          f"  mesh directory     {BASE}/roi_viewer/{args.sub}/<view>/hemi-L/white   (or inflated)\n"
+          f"  texture directory  {BASE}/roi_viewer/{args.sub}/<view>/hemi-L/<ROI>/dom_band"
+          "   (or det_band)\n"
+          f"  <view> = native_{args.texture} or onref_{args.texture}; texture and ROI on Auto")
 
 
 if __name__ == "__main__":
