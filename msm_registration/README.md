@@ -686,3 +686,26 @@ All under `/envau/work/meca/users/dienye.h/python_files/Babofet/`:
 | bash shows a `>` prompt after a command | unclosed quote; press Ctrl+C and fix the quoting |
 | MSM job timeout | dense mesh (e.g. Borgne ses-01); raise `--time` in the `submit` block of `run_msm_slurm.sh` |
 | failed/missing registrations | `grep -L "\[msm\] done" msm_registered/logs/msm_reg_*.out` |
+
+## Gestational age and band-power plots
+
+`babofet_ga.py` holds the gestational age (GA) of each session for Bibi, Borgne,
+Filoutte and Fabienne (from the acquisition sheet; Fabienne in whole weeks), and adds
+`ga_days` and `ga_weeks` to the pooled tables, keeping only those four animals:
+
+```bash
+$PYTHON babofet_ga.py --rois     # writes *_GA.csv next to each pooled table
+```
+
+The plot scripts add GA themselves, so they can run straight after `--merge` and
+`propagate_roi.py`. Figures go to `analysis_pooled/figures_ga/`. Band colours: B3 yellow,
+B4 blue, B5 green, B6 red.
+
+| Script | Figure |
+|---|---|
+| `plot_band_power_vs_ga.py` | whole hemisphere: B3 to B6, every session as a dot, mean over animals per one-week GA bin as a line (± 1 SD) |
+| `plot_roi_band_power_vs_ga.py` | the same inside each painted region (one figure per region, plus a grid) |
+| `plot_band_power_per_subject.py` | one figure per band, one coloured line per animal; `--roi NAME` for a region |
+
+Common options: `--pool-hemis` (one panel for both hemispheres), `--log`, `--measure`
+(`power`, or `prop` / `rel` / `density` for shares and power per mm²).
