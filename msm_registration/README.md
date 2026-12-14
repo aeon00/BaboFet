@@ -706,6 +706,7 @@ B4 blue, B5 green, B6 red.
 | `plot_band_power_vs_ga.py` | whole hemisphere: B3 to B6, every session as a dot, mean over subjects per one-week GA bin as a line (± 1 SD) |
 | `plot_roi_band_power_vs_ga.py` | the same inside each painted region (one figure per region, plus a grid) |
 | `plot_band_power_per_subject.py` | one figure per band, one coloured line per subject; `--roi NAME` for a region |
+| `plot_band_power_grid.py` | per region: one grid figure with B3 to B6 side by side (left and right panels, one coloured line per subject), plus one figure per band in `per_band/` (`--no-per-band` to skip); `--whole` adds the whole-hemisphere versions |
 
 Common options: `--pool-hemis` (one panel for both hemispheres), `--log`, `--measure`
 (`power`, or `prop` / `rel` / `density` for shares and power per mm²), `--exclude
