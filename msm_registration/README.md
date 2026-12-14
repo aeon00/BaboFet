@@ -706,7 +706,7 @@ B4 blue, B5 green, B6 red.
 | `plot_band_power_vs_ga.py` | whole hemisphere: B3 to B6, every session as a dot, mean over subjects per one-week GA bin as a line (± 1 SD) |
 | `plot_roi_band_power_vs_ga.py` | the same inside each painted region (one figure per region, plus a grid) |
 | `plot_band_power_per_subject.py` | one figure per band, one coloured line per subject; `--roi NAME` for a region |
-| `plot_band_power_grid.py` | per region: one grid figure with B3 to B6 side by side (left and right panels, one coloured line per subject), plus one figure per band in `per_band/` (`--no-per-band` to skip); `--whole` adds the whole-hemisphere versions |
+| `plot_band_power_grid.py` | per region: one grid figure with B3 to B6 side by side (left and right panels, one coloured line per subject), plus one figure per band in `per_band/` (`--no-per-band` to skip); in `by_sulcus/`, the sulci compared (one line per sulcus, mean over subjects ± 1 SD; `--each-subject` adds one set per subject); `--by subject|sulcus|both`; `--whole` adds the whole-hemisphere versions. Also the analysed folding power (AFP, read from SPANGY's `analyze_folding_power` / `folding_power_B1_Bn` columns; `--afp-bands 4 5 6` sums chosen bands instead) per region and per sulcus, and in `by_sulcus/variability/` the between-subject variability of each sulcus per band and AFP across age (CV = SD / mean, `--variability sd` for SD; smoothed over `--var-smooth` weeks) |
 
 Common options: `--pool-hemis` (one panel for both hemispheres), `--log`, `--measure`
 (`power`, or `prop` / `rel` / `density` for shares and power per mm²), `--exclude
