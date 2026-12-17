@@ -19,6 +19,7 @@ The original meshes are never modified. Every step writes new files.
 3. [Step 1: prepare MSM inputs](#step-1--prepare-msm-inputs)
 4. [Step 2: QC and repairs](#step-2--qc-and-repairs)
 5. [Step 3: MSM registration](#step-3--msm-registration-session-to-next-session)
+   - [Configuration sweep](#configuration-sweep-config_sweep)
 6. [Step 4: chain to one reference session](#step-4--chain-to-one-reference-session-per-animal)
 7. [Step 5: SPANGY](#step-5--spangy)
 8. [Step 6: timelapse viewer](#step-6--timelapse-viewer)
@@ -299,6 +300,28 @@ ROI present in both sessions (`--roi-pattern`). `--save-maps` writes a per-verte
 next to each registration. Output: `msm_registered/metrics/msm_reg_metrics.csv`; figures and
 `report.html` in the same folder. Mean curvature and its sign are used by neither registration,
 so they are the fair basis for comparing sulc and DPF-star.
+
+### Configuration sweep (`config_sweep/`)
+
+`config_sweep/` compares 13 MSM configurations on every pair, with sulc and with
+DPF-star, and pools the scores into one table:
+- the group's `config.conf` and `msm_baboon_pairwise.conf`, each at 5 smoothing levels
+  (σ of the non-rigid levels × 0.5, 1, 1.5, 2, 3);
+- the two longitudinal configs of Robinson et al. 2018 (pairwise λ 0.4; anatomical
+  strain λ 0.025, the aMSM used by Garcia et al. 2018 and da Silva et al. 2025);
+- a proposed anatomical-strain config for weekly fetal sessions.
+
+Scores are held-out curvature r, Dice, areal and shape distortion, relative-expansion
+roughness and, optionally, inverse consistency. The figures show distortion maps, and
+the older session's sulc and DPF-star carried onto the younger session with its deepest
+sulci drawn as lines. A timeline carries the oldest session's sulci back onto every
+session. See `config_sweep/README.md`.
+
+```bash
+cd config_sweep
+bash run_config_sweep.sh check && bash run_config_sweep.sh list && bash run_config_sweep.sh submit
+bash run_config_sweep.sh collect && EXAMPLE="sub-Bibi L ses-05 ses-06" bash run_config_sweep.sh figures
+```
 
 ---
 
@@ -707,6 +730,7 @@ B4 blue, B5 green, B6 red.
 | `plot_roi_band_power_vs_ga.py` | the same inside each painted region (one figure per region, plus a grid) |
 | `plot_band_power_per_subject.py` | one figure per band, one coloured line per subject; `--roi NAME` for a region |
 | `plot_band_power_grid.py` | per region: one grid figure with B3 to B6 side by side (left and right panels, one coloured line per subject), plus one figure per band in `per_band/` (`--no-per-band` to skip); in `by_sulcus/`, the sulci compared (one line per sulcus, mean over subjects ± 1 SD; `--each-subject` adds one set per subject); `--by subject|sulcus|both`; `--whole` adds the whole-hemisphere versions. Also the analysed folding power (AFP, read from SPANGY's `analyze_folding_power` / `folding_power_B1_Bn` columns; `--afp-bands 4 5 6` sums chosen bands instead) per region and per sulcus, and in `by_sulcus/variability/` the between-subject variability of each sulcus per band and AFP across age (CV = SD / mean, `--variability sd` for SD; smoothed over `--var-smooth` weeks) |
+| `plot_sulcus_variability.py` | between-subject variability of each sulcus, for B3 to B6 and the AFP, in absolute power and as the sulcus's share of the hemisphere's band power (`--measure power share`, default both). `deviation_B<k>_<measure>.png`: each subject's percentage difference from the group mean at the same age, 100 × (value / mean − 1) (`--scale log` for log2(value / mean); output goes to `<out>/<scale>/<measure>/`), one line per subject, sulci in rows, hemispheres in columns. `summary_<measure>.png` (and `per_band/`): each subject's average difference per sulcus, with the range and the spread (SD across subjects). `spread_heatmap_<measure>.png`: spread for every sulcus and band. Sessions where the band's mean power in the sulcus is below `--min-frac` (0.10) of its maximum are left out. CSVs of deviations and summaries alongside |
 
 Common options: `--pool-hemis` (one panel for both hemispheres), `--log`, `--measure`
 (`power`, or `prop` / `rel` / `density` for shares and power per mm²), `--exclude
