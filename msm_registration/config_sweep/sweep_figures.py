@@ -417,7 +417,7 @@ def family_colours(s):
     ramps = {"orig": ("#CDBDE6", "#3F1F75"), "baboon": ("#A9DDD3", "#0B5C55"),
              "proposed_lambda": ("#C9C9C9", "#4A4A4A")}
     fixed = {"robinson18_pair_long": "#D9822B", "robinson18_aMSM_long": "#B3261E",
-             "proposed_aMSM_baboon": "#111111"}
+             "proposed_aMSM_baboon": "#111111", "baboon_sx1_fslmsm": "#8A8A8A"}
     out = {}
     for fam, g in s.groupby("family"):
         if fam in ramps:
@@ -496,7 +496,8 @@ def cmd_summary(args):
                 ax.errorbar(x, y, xerr=[[x - px.loc[c, "q1"]], [px.loc[c, "q3"] - x]],
                             yerr=[[y - py.loc[c, "q1"]], [py.loc[c, "q3"] - y]], fmt="none",
                             ecolor=col, elinewidth=0.8, alpha=0.45, zorder=2)
-                mk = "o" if fam in ("orig", "baboon", "proposed_lambda") else ("D" if fam == "published" else "*")
+                mk = {"orig": "o", "baboon": "o", "proposed_lambda": "o", "published": "D",
+                      "control": "X"}.get(fam, "*")
                 ax.scatter(x, y, s=110 if mk == "*" else 48, marker=mk, color=col, edgecolor=SURFACE,
                            linewidth=1.2, zorder=3, label=c if (i == 0 and j == 0) else None)
                 if i == 0 and bool(g.loc[c, "pareto"]) if "pareto" in g else False:

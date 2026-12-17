@@ -312,7 +312,8 @@ DPF-star, and pools the scores into one table:
 - a proposed anatomical-strain config for weekly fetal sessions.
 
 Scores are held-out curvature r, Dice, areal and shape distortion, relative-expansion
-roughness and, optionally, inverse consistency. The figures show distortion maps, and
+roughness and, optionally, inverse consistency. The two strain configs need an HOCR build of MSM
+(`bash run_config_sweep.sh get-hocr`); FSL 6.0.6.2's `msm` has no HOCR. The figures show distortion maps, and
 the older session's sulc and DPF-star carried onto the younger session with its deepest
 sulci drawn as lines. A timeline carries the oldest session's sulci back onto every
 session. See `config_sweep/README.md`.

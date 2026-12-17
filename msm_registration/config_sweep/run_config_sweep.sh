@@ -5,7 +5,8 @@
 # sulc and with DPF-star; score each registration; pool the scores in one table.
 #
 #   bash run_config_sweep.sh configs   # write configs/*.conf + configs/manifest.tsv
-#   bash run_config_sweep.sh check     # MSM, MSM tools, HOCR support, python
+#   bash run_config_sweep.sh get-hocr  # download the HOCR build of MSM into bin/ (strain configs)
+#   bash run_config_sweep.sh check     # MSM builds (FSL / HOCR), MSM tools, python
 #   bash run_config_sweep.sh list      # task list: config x texture x pair (x direction)
 #   bash run_config_sweep.sh submit    # SLURM arrays for every task without a result
 #   bash run_config_sweep.sh status    # done / failed / pending per config and texture
@@ -24,6 +25,13 @@
 #   ARRAY_MAX=1000                  largest array allowed on the cluster (MaxArraySize - 1)
 #   REDO=1                          also rerun registrations that already have results
 #   KEEP_MSM_EXTRA=1                keep MSM's anat.reg / STRAINS outputs (deleted otherwise)
+#   MSM_HOCR_BIN=/path/to/msm       HOCR build of MSM (default: bin/msm_hocr if present)
+#
+# MSM binaries: the strain configs need an msm built with HOCR (`msm -p` lists
+# --regoption). If one is found (MSM_HOCR_BIN, bin/msm_hocr, or FSL's own msm), every
+# config runs on it so that the comparison is not mixed with a change of binary, and
+# baboon_sx1_fslmsm runs baboon_sx1 on FSL's msm to show what the binary alone changes.
+# Without an HOCR build, 'list' leaves out the strain configs and says so.
 #
 # Output, per registration, in $SWEEP_ROOT/runs/<config>/<texture>/<sub>/hemi-<H>/:
 #   <sub>_hemi-<H>_<ses-a>_to_<ses-b>.sphere.reg.surf.gii     MSM: registered sphere
@@ -52,6 +60,8 @@ TIME=${TIME:-12:00:00}
 MEM=${MEM:-8G}
 REDO=${REDO:-0}
 KEEP_MSM_EXTRA=${KEEP_MSM_EXTRA:-0}
+MSM_HOCR_BIN=${MSM_HOCR_BIN:-}
+[[ -z "$MSM_HOCR_BIN" && -x "$SWEEP_DIR/bin/msm_hocr" ]] && MSM_HOCR_BIN=$SWEEP_DIR/bin/msm_hocr
 TASKLIST=$SWEEP_ROOT/tasklist.txt
 LOGDIR=$SWEEP_ROOT/logs
 export CONDA_ENV=${CONDA_ENV:-babofet}
@@ -74,6 +84,21 @@ config_names() {                 # manifest order, filtered by CONFIGS
     done
 }
 
+has_hocr() {                     # binary -> success if its option list has --regoption
+    [[ -n "${1:-}" && -x "$1" ]] && "$1" --printoptions 2>&1 | grep -q -- "--regoption"
+}
+
+hocr_msm() {                     # the HOCR build to use, or nothing
+    if has_hocr "$MSM_HOCR_BIN"; then echo "$MSM_HOCR_BIN"
+    elif has_hocr "$(command -v msm || true)"; then command -v msm
+    fi
+}
+
+config_binary() {                # config -> hocr | fsl | default (manifest column 'binary')
+    awk -F'\t' -v c="$1" 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "binary") k = i; next }
+                          $1 == c { print (k ? $k : "default") }' "$CONF_DIR/manifest.tsv"
+}
+
 out_prefix() {                   # config texture in_prefix ref_prefix -> output prefix
     local in_name ref_name sub hemi s_in s_ref
     in_name=$(basename "$3"); ref_name=$(basename "$4")
@@ -91,15 +116,44 @@ if [[ "$mode" == configs ]]; then
     exit 0
 fi
 
+if [[ "$mode" == get-hocr ]]; then
+    load_env
+    "$PYTHON" "$SWEEP_DIR/get_msm_hocr.py" --out "$SWEEP_DIR/bin/msm_hocr" "${@:2}"
+    MSM_HOCR_BIN=$SWEEP_DIR/bin/msm_hocr
+    if ldd "$MSM_HOCR_BIN" 2>&1 | grep -q "not found"; then
+        echo "  missing libraries for $MSM_HOCR_BIN:" >&2
+        ldd "$MSM_HOCR_BIN" | grep "not found" >&2
+        echo "  try the other build (python get_msm_hocr.py --asset msm_ubuntu_v3 or msm_centos_v3)," >&2
+        echo "  or load a module / conda package that provides them." >&2
+        exit 1
+    fi
+    if has_hocr "$MSM_HOCR_BIN"; then echo "  $MSM_HOCR_BIN runs and lists --regoption: strain configs can run"
+    else echo "  $MSM_HOCR_BIN did not list --regoption; run '$MSM_HOCR_BIN -p' to see why" >&2; exit 1; fi
+    exit 0
+fi
+
 if [[ "$mode" == check ]]; then
     load_env
     "$PYTHON" "$CODE_DIR/msm_tools.py" check || { echo "MSM tools missing" >&2; exit 1; }
-    if msm --printoptions 2>&1 | grep -q -- "--regoption"; then
-        echo "  msm supports --regoption / HOCR: strain configs can run"
+    if has_hocr "$(command -v msm)"; then
+        echo "  FSL msm ($(command -v msm)) lists --regoption: built with HOCR"
     else
-        echo "  WARNING: this msm does not list --regoption (built without HOCR)." >&2
-        echo "  Configs with --dopt=HOCR (robinson18_aMSM_long, proposed_aMSM_baboon*) will fail;" >&2
-        echo "  use an MSM_HOCR build (github.com/ecr05/MSM_HOCR) for those." >&2
+        echo "  FSL msm ($(command -v msm)) has no HOCR (no --regoption in 'msm -p')"
+    fi
+    if [[ -n "$MSM_HOCR_BIN" ]]; then
+        if [[ ! -x "$MSM_HOCR_BIN" ]]; then echo "  MSM_HOCR_BIN=$MSM_HOCR_BIN is not an executable file" >&2
+        elif ldd "$MSM_HOCR_BIN" 2>&1 | grep -q "not found"; then
+            echo "  $MSM_HOCR_BIN: missing libraries:" >&2; ldd "$MSM_HOCR_BIN" | grep "not found" >&2
+        elif has_hocr "$MSM_HOCR_BIN"; then echo "  HOCR build: $MSM_HOCR_BIN (lists --regoption)"
+        else echo "  $MSM_HOCR_BIN runs but lists no --regoption" >&2; fi
+    fi
+    h=$(hocr_msm)
+    if [[ -n "$h" ]]; then
+        echo "  -> every config runs on $h; baboon_sx1_fslmsm on $(command -v msm)"
+    else
+        echo "  -> no HOCR build: 'list' will leave out the strain configs" \
+             "($(awk -F'\t' 'NR > 1 && $0 ~ /\thocr\t/ {printf "%s ", $1}' "$CONF_DIR/manifest.tsv"))."
+        echo "     To add them: bash run_config_sweep.sh get-hocr   (or export MSM_HOCR_BIN=/path/to/msm)"
     fi
     "$PYTHON" -c "import nibabel, numpy, pandas, matplotlib" \
         && echo "  python: nibabel numpy pandas matplotlib OK" \
@@ -114,7 +168,21 @@ if [[ "$mode" == list ]]; then
         [[ "$t" == sulc || "$t" == dpfstar ]] || { echo "TEXTURES must be sulc and/or dpfstar (got $t)" >&2; exit 1; }
     done
     mkdir -p "$SWEEP_ROOT" "$LOGDIR"
-    mapfile -t CFGS < <(config_names)
+    load_env > /dev/null
+    FSL_MSM=$(command -v msm)
+    HOCR=$(hocr_msm)
+    CFGS=(); BINS=(); skipped=()
+    for c in $(config_names); do
+        case "$(config_binary "$c")" in
+            hocr)    if [[ -n "$HOCR" ]]; then CFGS+=("$c"); BINS+=("$HOCR"); else skipped+=("$c"); fi ;;
+            fsl)     if [[ -n "$HOCR" && "$HOCR" != "$FSL_MSM" ]]; then CFGS+=("$c"); BINS+=("$FSL_MSM"); else skipped+=("$c"); fi ;;
+            *)       CFGS+=("$c"); BINS+=("${HOCR:-$FSL_MSM}") ;;
+        esac
+    done
+    if ((${#skipped[@]})); then
+        echo "left out: ${skipped[*]}"
+        [[ -z "$HOCR" ]] && echo "  (no HOCR build of msm: 'bash $0 get-hocr', then 'list' again)"
+    fi
     : > "$TASKLIST"
     shopt -s nullglob
     n_pairs=0
@@ -135,10 +203,11 @@ if [[ "$mode" == list ]]; then
             done
             for ((k = 0; k + 1 < ${#usable[@]}; k++)); do
                 n_pairs=$((n_pairs + 1))
-                for c in "${CFGS[@]}"; do
+                for ((j = 0; j < ${#CFGS[@]}; j++)); do
+                    c=${CFGS[j]}; b=${BINS[j]}
                     for t in $TEXTURES; do
-                        echo "$c $t forward ${usable[k]} ${usable[k+1]}" >> "$TASKLIST"
-                        [[ "$DIRECTIONS" == both ]] && echo "$c $t reverse ${usable[k+1]} ${usable[k]}" >> "$TASKLIST"
+                        echo "$c $t forward ${usable[k]} ${usable[k+1]} $b" >> "$TASKLIST"
+                        [[ "$DIRECTIONS" == both ]] && echo "$c $t reverse ${usable[k+1]} ${usable[k]} $b" >> "$TASKLIST"
                     done
                 done
             done
@@ -147,6 +216,7 @@ if [[ "$mode" == list ]]; then
     n=$(wc -l < "$TASKLIST")
     echo "$n_pairs session pairs x ${#CFGS[@]} configs x $(wc -w <<< "$TEXTURES") textures" \
          "($DIRECTIONS) = $n registrations -> $TASKLIST"
+    echo "msm: ${HOCR:-$FSL_MSM}$([[ -n "$HOCR" && "$HOCR" != "$FSL_MSM" ]] && echo " (baboon_sx1_fslmsm: $FSL_MSM)")"
     exit 0
 fi
 
@@ -156,9 +226,9 @@ if [[ "$mode" == submit ]]; then
     stamp=$(date +%Y%m%d_%H%M%S)
     pending=$SWEEP_ROOT/tasks/pending_$stamp.txt
     : > "$pending"
-    while read -r c t d IN REF; do
+    while read -r c t d IN REF BIN; do
         o=$(out_prefix "$c" "$t" "$IN" "$REF")
-        if [[ "$REDO" == 1 || ! -f "$o.metrics.json" ]]; then echo "$c $t $d $IN $REF" >> "$pending"; fi
+        if [[ "$REDO" == 1 || ! -f "$o.metrics.json" ]]; then echo "$c $t $d $IN $REF $BIN" >> "$pending"; fi
     done < "$TASKLIST"
     n=$(wc -l < "$pending")
     [[ "$n" -gt 0 ]] || { echo "Nothing to do: every task has a result (REDO=1 to rerun)"; exit 0; }
@@ -178,7 +248,8 @@ fi
 
 if [[ "$mode" == task ]]; then
     load_env
-    read -r CFG TEX DIR IN REF <<< "$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$TASKFILE")"
+    read -r CFG TEX DIR IN REF BIN <<< "$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$TASKFILE")"
+    BIN=${BIN:-$(command -v msm)}
     OUT=$(out_prefix "$CFG" "$TEX" "$IN" "$REF")
     CONF=$CONF_DIR/$CFG.conf
     hemi=${IN##*_hemi-}
@@ -195,7 +266,8 @@ if [[ "$mode" == task ]]; then
         "$tmp/in_anat.surf.gii" --hemi "$hemi" || fail "scale-anat failed"
 
     t0=$(date +%s)
-    if ! msm --inmesh="$IN.sphere.surf.gii"   --refmesh="$REF.sphere.surf.gii" \
+    echo "[sweep] msm binary: $BIN"
+    if ! "$BIN" --inmesh="$IN.sphere.surf.gii"   --refmesh="$REF.sphere.surf.gii" \
              --indata="$IN.$TEX.func.gii"     --refdata="$REF.$TEX.func.gii" \
              --inanat="$tmp/in_anat.surf.gii" --refanat="$REF.anat.surf.gii" \
              --conf="$CONF" --out="$OUT." --verbose > "$OUT.msm.log" 2>&1; then
@@ -206,7 +278,7 @@ if [[ "$mode" == task ]]; then
     if [[ "$KEEP_MSM_EXTRA" != 1 ]]; then rm -f "$OUT".anat.reg.surf* "$OUT".STRAINS.func*; fi
 
     "$PYTHON" "$SWEEP_DIR/sweep_metrics.py" one --in "$IN" --ref "$REF" --texture "$TEX" \
-        --out "$OUT" --config "$CFG" --direction "$DIR" --runtime $((t1 - t0)) \
+        --out "$OUT" --config "$CFG" --direction "$DIR" --runtime $((t1 - t0)) --msm-binary "$BIN" \
         || fail "metrics failed"
     echo "[sweep] done in $((t1 - t0)) s -> $OUT.*"
     exit 0
@@ -215,7 +287,7 @@ fi
 if [[ "$mode" == status ]]; then
     [[ -s "$TASKLIST" ]] || { echo "Run '$0 list' first" >&2; exit 1; }
     printf "%-30s %-8s %-8s %7s %7s %7s\n" config texture dir done failed pending
-    while read -r c t d IN REF; do
+    while read -r c t d IN REF BIN; do
         o=$(out_prefix "$c" "$t" "$IN" "$REF")
         if [[ -f "$o.metrics.json" ]]; then s=done; elif [[ -f "$o.failed" ]]; then s=failed; else s=pending; fi
         echo "$c $t $d $s"
@@ -252,5 +324,5 @@ if [[ "$mode" == figures ]]; then
     exit 0
 fi
 
-echo "Usage: $0 {configs|check|list|submit|status|collect|figures}" >&2
+echo "Usage: $0 {configs|get-hocr|check|list|submit|status|collect|figures}" >&2
 exit 1

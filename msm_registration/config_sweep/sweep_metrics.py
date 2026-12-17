@@ -232,7 +232,8 @@ def cmd_one(args):
     other = "dpfstar" if tex == "sulc" else "sulc"
     m = {"config": args.config, "texture": tex, "direction": args.direction, "subject": sub,
          "hemi": hemi, "ses_in": ses_in, "ses_ref": ses_ref, "n_vertices_in": na,
-         "n_vertices_ref": nb, "runtime_s": args.runtime, "status": "ok"}
+         "n_vertices_ref": nb, "runtime_s": args.runtime, "status": "ok",
+         "msm_binary": args.msm_binary}
 
     # ---- distortion of the registration on the sphere ------------------------
     face_w = face_areas(xa, tri_a)                         # weight faces by cortex area
@@ -432,7 +433,9 @@ def cmd_collect(args):
     for (cfg, tex), g in fw.groupby(["config", "texture"]):
         go = g[g["status"] == "ok"]
         row = {"config": cfg, "texture": tex, "n_registrations": len(go),
-               "n_failed": int((g["status"] == "failed").sum())}
+               "n_failed": int((g["status"] == "failed").sum()),
+               "msm_binary": ", ".join(sorted({os.path.basename(str(b)) for b in
+                                               go.get("msm_binary", pd.Series(dtype=str)).dropna()}))}
         for c, _, _, _ in SUMMARY_COLS:
             if c in go and go[c].notna().any():
                 row[c] = float(go[c].median())
@@ -531,6 +534,7 @@ def main():
     a.add_argument("--config", required=True)
     a.add_argument("--direction", default="forward", choices=["forward", "reverse"])
     a.add_argument("--runtime", type=float, default=float("nan"))
+    a.add_argument("--msm-binary", default="msm", help="path of the msm that registered the pair")
     a = sp.add_parser("collect")
     a.add_argument("--root", required=True)
     a.add_argument("--manifest", required=True)

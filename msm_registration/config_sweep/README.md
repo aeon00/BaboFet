@@ -16,8 +16,9 @@ It lives in `msm_registration/config_sweep/` and uses `../env_setup.sh` and
 | File | What it does |
 |---|---|
 | `make_sweep_configs.py` | writes `configs/*.conf` and `configs/manifest.tsv` (what each config is, where it comes from) |
-| `configs/` | the 13 configurations, already generated from `config.conf` and `msm_baboon_pairwise.conf` |
-| `run_config_sweep.sh` | `configs`, `check`, `list`, `submit`, `status`, `collect`, `figures` |
+| `configs/` | the 13 configurations plus one binary control, already generated from `config.conf` and `msm_baboon_pairwise.conf` |
+| `run_config_sweep.sh` | `configs`, `get-hocr`, `check`, `list`, `submit`, `status`, `collect`, `figures` |
+| `get_msm_hocr.py` | downloads the HOCR build of MSM (needed by the strain configs) into `bin/msm_hocr` |
 | `sweep_metrics.py` | per-registration scores and maps (`one`), anatomy rescaling (`scale-anat`), pooled tables (`collect`) |
 | `sweep_figures.py` | `summary`, `pair`, `configs`, `timeline` figures |
 | `surface_render.py` | draws meshes with matplotlib (no OpenGL, works on compute nodes) |
@@ -31,6 +32,7 @@ It lives in `msm_registration/config_sweep/` and uses `../env_setup.sh` and
 | `robinson18_pair_long` | pairwise | 0.4, 0.4, 0.4 | 6,4,2 | Robinson et al. 2018, `sMSM_PAIR_longitudinal_alignment` |
 | `robinson18_aMSM_long` | strain on the anatomical surface (bulk 1.6, shear 0.4) | 0.025 ×3 | 6,4,2 | Robinson et al. 2018, `aMSM_STR_longitudinal_alignment`; method of Garcia et al. 2018 and da Silva et al. 2025 |
 | `proposed_aMSM_baboon` | strain on the anatomical surface (bulk 4.0 = 10 × shear 0.4) | 0.05 ×3 | 8,4,2 | this sweep |
+| `baboon_sx1_fslmsm` | = `baboon_sx1`, run with FSL's msm | | | binary control (see below) |
 
 - **Sigma factors** f = 0.5, 1, 1.5, 2, 3 (`--sigma-factors` to change). f multiplies
   `sigma_in` and `sigma_ref` on the non-rigid (DISCRETE) levels only. The affine levels
@@ -72,12 +74,37 @@ It lives in `msm_registration/config_sweep/` and uses `../env_setup.sh` and
   global growth as strain. Both groups did the same. It changes nothing for the
   pairwise configs.
 
+## MSM builds: the strain configs need HOCR
+
+The strain regularisers (`--regoption`, `--dopt=HOCR`, `--triclique`, `--bulkmod`,
+`--shearmod`) exist only in MSM builds compiled with HOCR. HOCR relies on libraries
+licensed for research use only (ELC, FastPD), so it is distributed as binaries. FSL
+6.0.6.2's `msm` on the cluster has no HOCR: `msm -p` does not list `--regoption`, and
+a strain config stops at "unknown option". The other 11 configs and the control run
+with it as they are.
+
+- `bash run_config_sweep.sh get-hocr` downloads the HOCR build from the authors' GitHub
+  release `v3.0FSL` ("FSL 6 compatible MSM"; the CentOS-like or Ubuntu file, chosen
+  from `/etc/os-release`) into `bin/msm_hocr`. It then checks its libraries (`ldd`) and
+  that `-p` lists `--regoption`. If the cluster has no internet, download
+  `https://github.com/ecr05/MSM_HOCR/releases/download/v3.0FSL/msm_ubuntu_v3` (or the
+  CentOS file from the releases page) elsewhere, copy it to `bin/msm_hocr` and
+  `chmod 755` it. `MSM_HOCR_BIN=/path/to/msm` points to another copy.
+- **With an HOCR build** (or an FSL module whose `msm -p` lists `--regoption`), every
+  config runs on that one binary, so differences between configs are not mixed with a
+  change of binary. `baboon_sx1_fslmsm` runs `baboon_sx1` on FSL's `msm`. Its paired
+  difference from `baboon_sx1` shows what the binary alone changes, and how far the
+  sweep's results carry over to the production runs made with FSL's `msm`.
+- **Without one**, `list` leaves out the two strain configs and the control, and says so.
+- The `msm_binary` column of the tables records which binary registered each pair.
+
 ## Running it
 
 ```bash
 cd /envau/work/meca/users/dienye.h/BaboFet/msm_registration/config_sweep
 bash run_config_sweep.sh configs      # (configs/ is already there; rerun after editing a base file)
-bash run_config_sweep.sh check        # MSM tools, HOCR support, python packages
+bash run_config_sweep.sh get-hocr     # HOCR build of MSM into bin/ (for the strain configs)
+bash run_config_sweep.sh check        # MSM builds, MSM tools, python packages
 bash run_config_sweep.sh list         # 13 configs x 2 textures x pairs
 bash run_config_sweep.sh submit       # SLURM arrays (resubmit = only tasks without a result)
 bash run_config_sweep.sh status       # done / failed / pending per config and texture
@@ -90,13 +117,13 @@ proposed_aMSM_baboon"`, `TEXTURES=sulc`, `DIRECTIONS=both`, `LAMBDA_SCAN=1`,
 `MAX_RUNNING=80`, `TIME=12:00:00`, `MEM=8G`, `ARRAY_MAX=1000`, `REDO=1`,
 `KEEP_MSM_EXTRA=1`.
 
-- **Size:** with the 74 pairs of the first run, 13 configs × 2 textures × 74 =
-  1,924 registrations. The pairwise configs (3 iterations per level) are fast. The
+- **Size:** with the 74 pairs of the first run, 14 configs × 2 textures × 74 =
+  2,072 registrations (1,628 without an HOCR build). The pairwise configs (3 iterations per level) are fast. The
   strain configs (HOCR, 40 iterations per level) are the slow ones. To see run times
   before committing, run a pilot first: `SUBJECTS=sub-Bibi bash run_config_sweep.sh list`,
   then `submit`.
-- **`check`** reads `msm --printoptions`. If `--regoption` is missing, the MSM build has
-  no HOCR, and the two strain configs will fail.
+- **`check`** reads `msm --printoptions` for FSL's `msm` and for the HOCR build, and
+  says which binary each config will use.
 - **`DIRECTIONS=both`** also registers each older session onto the younger one, which
   doubles the jobs. `collect` then measures inverse consistency: going a → b → a should
   return each vertex to where it started. It is reported in mm on the cortex.

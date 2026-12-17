@@ -2,7 +2,7 @@
 """
 make_sweep_configs.py - write the MSM configuration files compared by the sweep.
 
-Configurations (13 by default):
+Configurations (13 by default, plus one binary control):
 
   orig_sx<f>            the group's config.conf (MSM's default sulc schedule, Robinson et
                         al. 2014, with an extra coarse affine level), with sigma_in and
@@ -27,6 +27,13 @@ from the same initial alignment. The two published configs have no affine level
 msm_baboon_pairwise.conf are put in front of them, and of the proposed config.
 
 --lambda-scan adds the proposed config with lambda x 0.25, 0.5, 2 and 4.
+
+Which MSM binary runs each config (manifest column 'binary'):
+  hocr     needs an MSM built with HOCR (strain regularisers: --dopt=HOCR, --regoption)
+  default  the HOCR build when one is available, so every config runs on the same
+           binary; otherwise FSL's msm
+  fsl      always FSL's msm: baboon_sx1_fslmsm, a copy of baboon_sx1 that shows whether
+           the binary alone changes the result (run only when the HOCR build is used)
 
 No comment lines are written into the .conf files (MSM reads options only); what
 each file is, and where it comes from, is in configs/manifest.tsv.
@@ -298,6 +305,9 @@ def main():
                     "MSM_HOCR config/NeuroImage2017_configs/aMSM_STR_longitudinal_alignment "
                     "(+ affine levels of msm_baboon_pairwise.conf)",
                     "robinson2018; garcia2018; dasilva2025"))
+    configs.append(("baboon_sx1_fslmsm", scale_sigma(base["baboon"], 1.0), "control", 1.0, 1.0,
+                    "msm_baboon_pairwise.conf run with FSL's msm (binary control)",
+                    "robinson2014"))
     proposed = parse(PROPOSED)
     configs.append(("proposed_aMSM_baboon", proposed, "proposed", 1.0, 1.0,
                     "this sweep (anatomical strain, bulk = 10 x shear, lambda 0.05, sigma 8,4,2)",
@@ -326,6 +336,8 @@ def main():
             "CPgrid_nonrigid": nonrigid(cfg, "--CPgrid"),
             "iterations_nonrigid": nonrigid(cfg, "--it"),
             "needs_hocr": "yes" if (get(cfg, "--dopt") or "").upper() == "HOCR" else "no",
+            "binary": ("hocr" if (get(cfg, "--dopt") or "").upper() == "HOCR"
+                       else "fsl" if fam == "control" else "default"),
             "source": src,
             "citation": " | ".join(CITE[c.strip()] for c in cite.split(";")),
             "file": os.path.basename(path),
@@ -335,11 +347,12 @@ def main():
         w.writeheader()
         w.writerows(rows)
 
-    print(f"\n{len(rows)} configs in {args.out}:")
+    print(f"\n{len(rows)} configs in {args.out}  (binary: hocr = needs the HOCR build, "
+          "fsl = FSL's msm, default = HOCR build if available):")
     print(f"  {'config':30s} {'regulariser':45s} {'lambda':18s} sigma_in / sigma_ref")
     for r in rows:
         print(f"  {r['config']:30s} {r['regulariser'][:45]:45s} {r['lambda_nonrigid']:18s} "
-              f"{r['sigma_in_nonrigid']} / {r['sigma_ref_nonrigid']}")
+              f"{r['sigma_in_nonrigid']} / {r['sigma_ref_nonrigid']:12s}  {r['binary']}")
 
 
 if __name__ == "__main__":
