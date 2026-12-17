@@ -85,7 +85,10 @@ config_names() {                 # manifest order, filtered by CONFIGS
 }
 
 has_hocr() {                     # binary -> success if its option list has --regoption
-    [[ -n "${1:-}" && -x "$1" ]] && "$1" --printoptions 2>&1 | grep -q -- "--regoption"
+    [[ -n "${1:-}" && -x "$1" ]] || return 1
+    local out                    # some builds exit 2 after printing: keep the text, not the code
+    out=$("$1" --printoptions 2>&1 || true)
+    grep -q -- "--regoption" <<< "$out"
 }
 
 hocr_msm() {                     # the HOCR build to use, or nothing
